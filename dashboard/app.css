@@ -148,8 +148,9 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .detail-section { margin-top: var(--step-5); padding-top: var(--step-4); border-top: 1px solid var(--border); }
 .detail-section h3 { margin-bottom: var(--step-2); }
 .equation { display: grid; gap: var(--step-2); font-family: var(--font-num); font-size: 13px; }
-.equation div { display: flex; justify-content: space-between; gap: var(--step-3); }
+.equation div { display: flex; justify-content: space-between; gap: var(--step-3); min-width: 0; }
 .equation span { color: var(--muted); }
+.equation .num { white-space: normal; overflow-wrap: anywhere; text-align: right; }
 .steps { margin: 0; padding-left: var(--step-5); display: grid; gap: var(--step-3); }
 .steps li { padding-left: var(--step-1); }
 .steps b { display: block; font-weight: 500; }
@@ -195,3 +196,20 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .lede { padding: var(--step-4) 0 var(--step-4); }
 .ledger-wrap { padding-bottom: var(--step-4); }
 .ledger { padding: var(--step-3) 0; }
+
+/* radar-5 additions: the integrity strip, the terms table, the farm book and the
+   detail view's size-curve plot. Same palette, same radii, no new families. */
+.integrity { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); padding: var(--step-4) var(--step-5); margin-bottom: var(--step-4); }
+.integrity h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; margin-bottom: var(--step-2); }
+.integrity ul { margin: 0; padding-left: var(--step-5); display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.integrity li::marker { color: var(--accent); }
+.terms td:first-child { min-width: 180px; }
+.terms td { vertical-align: top; }
+.verdict.rule { background: #eef1f4; color: var(--muted); }
+.curve-plot { margin-top: var(--step-4); }
+.curve-plot svg { width: 100%; height: auto; display: block; background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius-control); }
+.curve-plot .pt { fill: var(--muted); opacity: 0.55; }
+.curve-plot .fit { stroke: var(--accent); stroke-width: 2; }
+.curve-plot .mark { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.curve-plot .lbl { font: 600 11px var(--font-body); fill: var(--ink); }
+.curve-plot .axis { font: 11px var(--font-body); fill: var(--muted); }

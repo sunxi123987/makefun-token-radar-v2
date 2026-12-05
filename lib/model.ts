@@ -1,4 +1,4 @@
-// The token radar's model (radar-4): one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model (radar-5): one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // genuine launch candidate below the watchlist floor: the early rows the radar exists to find.
@@ -14,17 +14,53 @@
 //           log(market cap) on log(TVL) over the live-token protocols that carry a market cap
 //           (128 of them). The fit is per category where the category has at least 8 such
 //           protocols (Dexs, Lending, RWA, Yield, Liquid Staking, Canonical Bridge, CEX),
-//           else the fit over all 128. The implied multiple is clamped to [0.01, 5] of TVL,
-//           so one wild extrapolation cannot set the price. Held out (5-fold): median error
-//           x3.47, against x5.15 for the flat category median the previous model used.
+//           else the fit over all 128. A category's slope is shrunk toward the global slope
+//           (10 pseudo-observations of it) and capped at 1.0, with the intercept refit at
+//           the final slope. The implied multiple is clamped to [0.01, 5] of TVL, so one wild
+//           extrapolation cannot set the price. Held out twice: 5-fold median error x3.55
+//           against x4.98 for the flat category median, and walk-forward (fitted on
+//           protocols listed before 2024-06-01, tested on those listed after) x3.16
+//           against x5.03 flat.
 //   odds  = the fitted launch odds: a logistic regression on the 302 protocols listed at least
-//           two years, outcome "has a token", features log TVL, age in years, seven-day growth
-//           and the category's token rate (shrunk toward the global rate). Fitted coefficients
-//           are computed at run time by gradient descent, so they are the snapshot's own
-//           numbers, not constants written in. Held out (5-fold): Brier 0.19, against 0.22 for
-//           the base rate. Growth and age enter the value only through these odds.
-//   breadth = 1 + min(chains - 1, 4) x 0.03            (more chains, more surface)
-//   implied = max(1, round(FDV x odds x breadth))
+//           two years, outcome "has a token", features age in years and the category's token
+//           rate (shrunk toward the global rate). Fitted coefficients are computed at run time
+//           by gradient descent, so they are the snapshot's own numbers, not constants written
+//           in. Held out twice: 5-fold Brier 0.190 against 0.218 for the base rate, and
+//           walk-forward (trained on protocols listed before 2023-06-01, tested on those
+//           listed 2023-06-01..2024-06-01) 0.186 against 0.201 base.
+//   implied = max(1, round(FDV x odds))
+//
+// Every value term is kept only if it passes two held-out tests (5-fold and walk-forward),
+// and a placebo is run to show the tests can say no. What the tests rejected, this model
+// does not carry, and the dashboard's terms table shows the numbers:
+//   - breadth (1 + 0.03 per extra chain): the chains term does not predict a live token's
+//     market cap beyond TVL — held out it prices worse with chains than without (5-fold
+//     median |log err| 1.308 vs 1.283; walk-forward 1.295 vs 1.151), and its in-sample
+//     coefficient is -0.007 per extra chain, the wrong sign and near zero. Dropped.
+//   - seven-day growth inside the odds: the odds with growth score exactly the same held
+//     out as without it (5-fold Brier 0.191 vs 0.191; walk-forward 0.197 vs 0.197). Dropped.
+//     Growth still matters: it is shown on every row and drives the WAIT verdict.
+//   - log TVL inside the odds: its fitted coefficient is 0.005, and dropping it leaves the
+//     odds as good or better held out (5-fold 0.190 vs 0.191; walk-forward 0.186 vs 0.197).
+//     Dropped. TVL still sets the value, through the size curve.
+//   - a placebo noise feature (a hash of the slug): no held-out improvement either way
+//     (5-fold 0.192 vs 0.191; walk-forward 0.197 vs 0.197). Rejected, as a control should be.
+//   - double-gate comps (use a category's curve only when it also beats the global curve
+//     held out on that category's own comps): the overall held-out pricing gets worse, not
+//     better (5-fold median |log err| x3.67 vs x3.55 for shrink-and-cap; within a factor of
+//     2: 28.9% vs 30.5%). Rejected; the shrink-and-cap rule stays.
+//   - launch odds that fall with age (a hazard reading: the chance of launching in the next
+//     year, given no token so far): the fitted hazard rises with age (correlation +0.83),
+//     and a log-age spec scores no better walk-forward (0.201 vs 0.197). Rejected; the odds
+//     stay the fitted prevalence — the probability that a protocol with these figures has a
+//     token by now — read as launch propensity, and labelled as such wherever shown.
+// The exit rule (WAIT when the last week fell 25% or more) is a risk rule, not a fitted
+// term: the snapshot holds no future outcomes to test it against, and the table says so.
+//
+// The board also carries, per row, a bootstrap rank range: 200 refits of the size curves on
+// bootstrap resamples of the comparables (odds held fixed), the 5th to 95th percentile of
+// the row's rank across refits. It is the size curve's uncertainty, stated as a rank range,
+// not a claim about the future.
 //
 // No protocol name is ever special-cased: the same function scores every row, and the fits are
 // computed from the snapshot at run time, so the model is a function of the sealed data, not of
@@ -56,11 +92,7 @@ export interface Snapshot {
 
 /** The model's constants, as the dashboard states them and the sandbox may change them. */
 export interface ModelConstants {
-  growth_floor: number;
-  growth_cap: number;
   unknown_age_days: number;
-  breadth_per_chain: number;
-  breadth_max_chains: number;
   comp_min_n: number;
   comp_floor: number;
   comp_cap: number;
@@ -75,14 +107,14 @@ export interface ModelConstants {
   odds_lr: number;
   wait_drop_pct: number;
   tbill_rate: number;
+  /** Bootstrap refits of the size curves behind each row's rank range. */
+  bootstrap_iters: number;
+  /** Fixed seed: the same snapshot always builds the same rank ranges. */
+  bootstrap_seed: number;
 }
 
 export const MODEL: ModelConstants = {
-  growth_floor: -60,
-  growth_cap: 120,
   unknown_age_days: 365,
-  breadth_per_chain: 0.03,
-  breadth_max_chains: 4,
   comp_min_n: 8,
   comp_floor: 0.01,
   comp_cap: 5,
@@ -95,10 +127,12 @@ export const MODEL: ModelConstants = {
   odds_lr: 0.5,
   wait_drop_pct: -25,
   tbill_rate: 0.04,
+  bootstrap_iters: 200,
+  bootstrap_seed: 20261205,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -114,11 +148,22 @@ export interface SizeCurve {
 
 /** The launch-odds fit: its coefficients and the validation that backs them. */
 export interface OddsFit {
-  /** [intercept, log TVL centred on $100M, age in years, seven-day growth, category token rate]. */
+  /** [intercept, age in years, category token rate]. */
   coefficients: number[];
   n: number;
   /** Share of the training protocols that have a token. */
   base_rate: number;
+}
+
+/** One value term's two held-out tests and what they decided. */
+export interface TermTest {
+  term: string;
+  /** The 5-fold held-out test, in one line. */
+  test_five_fold: string;
+  /** The walk-forward held-out test (fitted on older listings, tested on newer), in one line. */
+  test_walk_forward: string;
+  outcome: 'kept' | 'dropped' | 'rejected' | 'rule';
+  note: string;
 }
 
 /** What the fits measured on data they were not trained on. */
@@ -133,12 +178,39 @@ export interface Validation {
   comp_loglog_within_2x: number;
   /** Share of held-out protocols the flat median prices within a factor of 2. */
   comp_flat_within_2x: number;
+  /** Walk-forward comps test: fitted on protocols listed before 2024-06-01, tested after. */
+  comp_wf_median_log_err: number;
+  comp_wf_flat_median_log_err: number;
+  comp_wf_n_train: number;
+  comp_wf_n_test: number;
+  /** Walk-forward test of the double-gate comps rule, same split as comp_wf. */
+  comp_double_gate_median_log_err: number;
+  comp_double_gate_within_2x: number;
+  comp_double_gate_wf_median_log_err: number;
+  /** Breadth test: does the chains term predict a live token's market cap beyond TVL? */
+  breadth_five_fold_with: number;
+  breadth_five_fold_without: number;
+  breadth_wf_with: number;
+  breadth_wf_without: number;
+  /** In-sample coefficient on extra chains in log(market cap) on log(TVL). */
+  breadth_coef: number;
   odds_folds: number;
   odds_n: number;
   /** Mean squared error of the fitted odds, held out. */
   odds_brier: number;
   /** Mean squared error of always predicting the base rate, held out. */
   odds_base_brier: number;
+  /** Walk-forward odds test: trained on protocols listed before 2023-06-01, tested on those listed 2023-06-01..2024-06-01. */
+  odds_brier_wf: number;
+  odds_base_brier_wf: number;
+  odds_wf_n_train: number;
+  odds_wf_n_test: number;
+  /** The hazard reading, tested and rejected: correlation of the derived 1-year launch hazard with age. */
+  hazard_corr_age: number;
+  hazard_expected_launches: number;
+  hazard_historical_launches: number;
+  /** Every value term, its two held-out tests and what they decided. */
+  terms: TermTest[];
 }
 
 /** A farm step: the action, what it costs, and how long it takes. */
@@ -171,10 +243,19 @@ export interface BoardRow {
     fdv_source: 'category' | 'global';
     fdv_n: number;
     launch_odds: number;
-    breadth_multiplier: number;
     age_days: number | null;
     growth_pct: number;
     category_token_rate: number;
+    /** The capital one farm position needs, from the protocol's own TVL. */
+    capital_usd: number;
+    /** The hold in days, from the protocol's age. */
+    hold_days: number;
+    /** What one transaction costs on the protocol's chain, in whole dollars of gas. */
+    gas_usd: number;
+    /** What the capital would earn parked in Treasury bills over the hold. */
+    tbill_usd: number;
+    /** Implied value net of the cost of farming the row: gas plus forgone interest. */
+    net_value_usd: number;
   };
   farm_steps: string[];
 }
@@ -198,9 +279,16 @@ export interface RadarRow {
   fdv_source: 'category' | 'global';
   fdv_n: number;
   launch_odds: number;
-  breadth_multiplier: number;
   growth_pct: number;
   category_token_rate: number;
+  capital_usd: number;
+  hold_days: number;
+  gas_usd: number;
+  tbill_usd: number;
+  net_value_usd: number;
+  /** Bootstrap rank range (5th to 95th percentile over 200 refits of the size curves). */
+  rank_lo: number;
+  rank_hi: number;
   farm_steps: string[];
 }
 
@@ -234,6 +322,14 @@ export interface Ledger {
   giants: { name: string; category: string | null; tvl_usd: number; reason: string }[];
 }
 
+/** One live-token comparable, for the detail view's size-curve plot. */
+export interface CurvePoint {
+  slug: string;
+  category: string;
+  tvl_usd: number;
+  mcap_usd: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, the set-aside list, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -254,6 +350,7 @@ export interface RadarData {
   rows: RadarRow[];
   live: LiveRow[];
   set_aside: SetAsideRow[];
+  curve_points: CurvePoint[];
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -329,8 +426,13 @@ function liveComps(snapshot: Snapshot): SnapshotProtocol[] {
  * global curve would. Held out (5-fold) the shrunk, capped curves price better than the
  * raw per-category fits. Deterministic: the snapshot is sealed, so the curves are the
  * same on every run.
+ *
+ * With `doubleGate`, a category's curve is used only when it also beats the global curve
+ * held out on that category's own comparables (an inner 5-fold, same shrink and cap).
+ * The overall held-out test rejects that rule — it prices worse, not better — so the
+ * model runs with it off; `validate` computes both and shows the numbers.
  */
-export function sizeCurves(snapshot: Snapshot, model: ModelConstants = MODEL): { byCategory: Map<string, SizeCurve>; global: SizeCurve } {
+export function sizeCurves(snapshot: Snapshot, model: ModelConstants = MODEL, doubleGate = false): { byCategory: Map<string, SizeCurve>; global: SizeCurve } {
   const live = liveComps(snapshot);
   const all = ols(
     live.map((p) => Math.log(p.tvl_usd)),
@@ -358,6 +460,37 @@ export function sizeCurves(snapshot: Snapshot, model: ModelConstants = MODEL): {
     const meanY = ys.reduce((a, b) => a + b, 0) / ys.length;
     const shrunk = (ps.length * fit.slope + model.comp_shrink_k * all.slope) / (ps.length + model.comp_shrink_k);
     const slope = Math.min(shrunk, model.comp_slope_cap);
+    if (doubleGate) {
+      // Gate (b): the category curve must beat the global curve held out on this
+      // category's own comparables, 5-fold over the category's protocols by slug.
+      const sorted = [...ps].sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+      const errsCat: number[] = [];
+      const errsGlob: number[] = [];
+      for (let fold = 0; fold < 5; fold++) {
+        const test = sorted.filter((_, i) => foldOf(i) === fold);
+        const train = sorted.filter((_, i) => foldOf(i) !== fold);
+        if (train.length < 2 || test.length === 0) continue;
+        const f2 = ols(
+          train.map((p) => Math.log(p.tvl_usd)),
+          train.map((p) => Math.log(p.mcap_usd!)),
+        );
+        if (f2 === null) continue;
+        const sh2 = (train.length * f2.slope + model.comp_shrink_k * all.slope) / (train.length + model.comp_shrink_k);
+        const sl2 = Math.min(sh2, model.comp_slope_cap);
+        const mx2 = train.reduce((a, p) => a + Math.log(p.tvl_usd), 0) / train.length;
+        const my2 = train.reduce((a, p) => a + Math.log(p.mcap_usd!), 0) / train.length;
+        const in2 = my2 - sl2 * mx2;
+        for (const p of test) {
+          const predCat = Math.exp(sl2 * Math.log(p.tvl_usd) + in2);
+          const predGlob = Math.exp(all.slope * Math.log(p.tvl_usd) + all.intercept);
+          errsCat.push(Math.abs(Math.log(predCat / p.mcap_usd!)));
+          errsGlob.push(Math.abs(Math.log(predGlob / p.mcap_usd!)));
+        }
+      }
+      const catMed = median(errsCat);
+      const globMed = median(errsGlob);
+      if (catMed === null || globMed === null || catMed >= globMed) continue;
+    }
     byCategory.set(category, { category, n: ps.length, slope, intercept: meanY - slope * meanX, source: 'category' });
   }
   return { byCategory, global };
@@ -398,14 +531,27 @@ export function categoryTokenRates(snapshot: Snapshot, model: ModelConstants = M
   return { byCategory, global };
 }
 
-/** The launch odds' features: [1, log TVL centred on $100M, age in years, growth, category rate]. */
+/** The launch odds' features: [1, age in years, category token rate].
+ *
+ * Two features the previous model carried are gone, because neither earns its keep
+ * held out: seven-day growth (the odds with growth score exactly the same as without
+ * it, 5-fold and walk-forward) and log TVL (its fitted coefficient is 0.005, and
+ * dropping it leaves the odds as good or better held out). TVL still sets the value,
+ * through the size curve; growth is still shown on every row and drives the WAIT
+ * verdict. `validate` runs both tests and the dashboard's terms table shows them. */
 export function oddsFeatures(p: SnapshotProtocol, asOf: string, rates: { byCategory: Map<string, number>; global: number }, model: ModelConstants = MODEL): number[] {
   const age = ageDays(asOf, p.listed_at);
   const ageYears = (age ?? model.unknown_age_days) / 365;
-  const rawGrowth = finite(p.change_7d, 0);
-  const growth = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth)) / 100;
   const rate = rates.byCategory.get(p.category ?? 'Uncategorised') ?? rates.global;
-  return [1, Math.log(p.tvl_usd) - Math.log(100_000_000), ageYears, growth, rate];
+  return [1, ageYears, rate];
+}
+
+/** A deterministic noise feature from the slug: the placebo control. It must not help
+ * held out; `validate` fits the odds with it added and shows that it does not. */
+export function placeboFeature(p: SnapshotProtocol): number {
+  let h = 0;
+  for (let i = 0; i < p.slug.length; i++) h += (i + 1) * p.slug.charCodeAt(i);
+  return (h % 97) / 97;
 }
 
 /**
@@ -461,10 +607,215 @@ function foldOf(index: number): number {
   return index % 5;
 }
 
+/** The walk-forward splits: fitted on older listings, tested on newer ones. */
+const WF_COMP_CUTOFF = '2024-06-01';
+const WF_ODDS_TRAIN_CUTOFF = '2023-06-01';
+const WF_ODDS_TEST_CUTOFF = '2024-06-01';
+
+/** An ISO date string compares correctly as a string. */
+function listedBefore(p: SnapshotProtocol, cutoff: string): boolean {
+  return p.listed_at !== null && p.listed_at < cutoff;
+}
+
+/** The launch-odds training set, sorted by slug: protocols listed at least two years. */
+function oddsTraining(snapshot: Snapshot, model: ModelConstants = MODEL): SnapshotProtocol[] {
+  return snapshot.protocols
+    .filter((p) => {
+      const age = ageDays(snapshot.as_of, p.listed_at);
+      return age !== null && age >= model.odds_min_age_days;
+    })
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+}
+
+/** One odds spec's features for a protocol: which terms the spec carries. */
+function oddsSpecFeatures(
+  spec: 'final' | 'v3' | 'no-growth' | 'log-age' | 'no-cat' | 'placebo',
+  p: SnapshotProtocol,
+  snapshot: Snapshot,
+  rates: { byCategory: Map<string, number>; global: number },
+  model: ModelConstants = MODEL,
+): number[] {
+  const base = oddsFeatures(p, snapshot.as_of, rates, model);
+  if (spec === 'final') return base;
+  if (spec === 'no-cat') return [base[0]!, base[1]!];
+  const age = ageDays(snapshot.as_of, p.listed_at);
+  const ageYears = (age ?? model.unknown_age_days) / 365;
+  const rawGrowth = finite(p.change_7d, 0);
+  const growth = Math.min(120, Math.max(-60, rawGrowth)) / 100;
+  const logTvl = Math.log(p.tvl_usd) - Math.log(100_000_000);
+  if (spec === 'v3') return [1, logTvl, ageYears, growth, base[2]!];
+  if (spec === 'no-growth') return [1, logTvl, ageYears, base[2]!];
+  if (spec === 'log-age') return [1, logTvl, Math.log1p(ageYears), growth, base[2]!];
+  return [...base, placeboFeature(p)];
+}
+
+/** Brier score of one odds spec, 5-fold and walk-forward, on the training set. */
+function oddsSpecScores(
+  spec: 'final' | 'v3' | 'no-growth' | 'log-age' | 'no-cat' | 'placebo',
+  train: SnapshotProtocol[],
+  snapshot: Snapshot,
+  rates: { byCategory: Map<string, number>; global: number },
+  model: ModelConstants = MODEL,
+): { brier5: number; base5: number; brierWf: number; baseWf: number; nWfTrain: number; nWfTest: number } {
+  const xs = train.map((p) => oddsSpecFeatures(spec, p, snapshot, rates, model));
+  const ys = train.map((p) => (isPreToken(p) ? 0 : 1));
+  let brier5 = 0;
+  let base5 = 0;
+  for (let fold = 0; fold < 5; fold++) {
+    const testIdx = xs.map((_, i) => i).filter((i) => foldOf(i) === fold);
+    const trainIdx = xs.map((_, i) => i).filter((i) => foldOf(i) !== fold);
+    const w = trainIdx.length > 0 ? fitLogistic(trainIdx.map((i) => xs[i]!), trainIdx.map((i) => ys[i]!), model) : [0];
+    const base = trainIdx.length > 0 ? trainIdx.reduce((a, i) => a + ys[i]!, 0) / trainIdx.length : 0;
+    for (const i of testIdx) {
+      const x = xs[i]!;
+      let z = 0;
+      for (let j = 0; j < w.length; j++) z += w[j]! * x[j]!;
+      const pr = sigmoid(z);
+      brier5 += (pr - ys[i]!) * (pr - ys[i]!);
+      base5 += (base - ys[i]!) * (base - ys[i]!);
+    }
+  }
+  const wfTrain = train.filter((p) => listedBefore(p, WF_ODDS_TRAIN_CUTOFF));
+  const wfTest = train.filter((p) => p.listed_at !== null && p.listed_at >= WF_ODDS_TRAIN_CUTOFF && p.listed_at < WF_ODDS_TEST_CUTOFF);
+  const xsTr = wfTrain.map((p) => oddsSpecFeatures(spec, p, snapshot, rates, model));
+  const ysTr = wfTrain.map((p) => (isPreToken(p) ? 0 : 1));
+  const wWf = xsTr.length > 0 ? fitLogistic(xsTr, ysTr, model) : [0];
+  const baseWf = ysTr.length > 0 ? ysTr.reduce((a, b) => a + b, 0) / ysTr.length : 0;
+  let brierWf = 0;
+  let baseWfSum = 0;
+  for (const p of wfTest) {
+    const x = oddsSpecFeatures(spec, p, snapshot, rates, model);
+    let z = 0;
+    for (let j = 0; j < wWf.length; j++) z += wWf[j]! * x[j]!;
+    const pr = sigmoid(z);
+    const y = isPreToken(p) ? 0 : 1;
+    brierWf += (pr - y) * (pr - y);
+    baseWfSum += (baseWf - y) * (baseWf - y);
+  }
+  const n = train.length;
+  return {
+    brier5: n > 0 ? brier5 / n : 0,
+    base5: n > 0 ? base5 / n : 0,
+    brierWf: wfTest.length > 0 ? brierWf / wfTest.length : 0,
+    baseWf: wfTest.length > 0 ? baseWfSum / wfTest.length : 0,
+    nWfTrain: wfTrain.length,
+    nWfTest: wfTest.length,
+  };
+}
+
+/** The size curves' walk-forward test: fitted on protocols listed before the cutoff, tested after. */
+function compWalkForward(snapshot: Snapshot, model: ModelConstants = MODEL): { medianLogErr: number; flatMedianLogErr: number; dgMedianLogErr: number; nTrain: number; nTest: number } {
+  const live = liveComps(snapshot);
+  const train = live.filter((p) => listedBefore(p, WF_COMP_CUTOFF));
+  const test = live.filter((p) => p.listed_at !== null && p.listed_at >= WF_COMP_CUTOFF);
+  const trainSnap: Snapshot = { ...snapshot, protocols: train };
+  const curves = sizeCurves(trainSnap, model);
+  const dgCurves = sizeCurves(trainSnap, model, true);
+  const byCat = new Map<string, number[]>();
+  for (const p of train) {
+    const key = p.category ?? 'Uncategorised';
+    const list = byCat.get(key) ?? [];
+    list.push(p.mcap_usd! / p.tvl_usd);
+    byCat.set(key, list);
+  }
+  const globalMed = median(train.map((p) => p.mcap_usd! / p.tvl_usd)) ?? 0.17;
+  const errs: number[] = [];
+  const flatErrs: number[] = [];
+  const dgErrs: number[] = [];
+  for (const p of test) {
+    const key = p.category ?? 'Uncategorised';
+    const curve = curves.byCategory.get(key) ?? curves.global;
+    const pred = Math.exp(curve.slope * Math.log(p.tvl_usd) + curve.intercept);
+    errs.push(Math.abs(Math.log(pred / p.mcap_usd!)));
+    const dgCurve = dgCurves.byCategory.get(key) ?? dgCurves.global;
+    const predDg = Math.exp(dgCurve.slope * Math.log(p.tvl_usd) + dgCurve.intercept);
+    dgErrs.push(Math.abs(Math.log(predDg / p.mcap_usd!)));
+    const ratios = byCat.get(key) ?? [];
+    const med = ratios.length >= 3 ? median(ratios) : null;
+    const mult = Math.min(1.5, Math.max(0.02, med ?? globalMed));
+    flatErrs.push(Math.abs(Math.log((p.tvl_usd * mult) / p.mcap_usd!)));
+  }
+  return { medianLogErr: median(errs) ?? 0, flatMedianLogErr: median(flatErrs) ?? 0, dgMedianLogErr: median(dgErrs) ?? 0, nTrain: train.length, nTest: test.length };
+}
+
+/** Does the chains term predict a live token's market cap beyond TVL? Two held-out tests. */
+function breadthTest(snapshot: Snapshot): { fiveWith: number; fiveWithout: number; wfWith: number; wfWithout: number; coef: number } {
+  const live = liveComps(snapshot).slice().sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const y = live.map((p) => Math.log(p.mcap_usd!));
+  const x0 = (p: SnapshotProtocol): number[] => [1, Math.log(p.tvl_usd)];
+  const x1 = (p: SnapshotProtocol): number[] => [1, Math.log(p.tvl_usd), Math.min(p.chains.length - 1, 4)];
+  const fitOls = (rows: number[][], ys: number[]): number[] => {
+    // Normal equations for a small design: X'X w = X'y, solved by Gaussian elimination.
+    const k = rows[0]!.length;
+    const ata: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+    const aty: number[] = new Array<number>(k).fill(0);
+    for (let i = 0; i < rows.length; i++) {
+      for (let a = 0; a < k; a++) {
+        aty[a]! += rows[i]![a]! * ys[i]!;
+        for (let b = 0; b < k; b++) ata[a]![b]! += rows[i]![a]! * rows[i]![b]!;
+      }
+    }
+    for (let c = 0; c < k; c++) {
+      let pivot = c;
+      for (let r = c + 1; r < k; r++) if (Math.abs(ata[r]![c]!) > Math.abs(ata[pivot]![c]!)) pivot = r;
+      const tmp = ata[c]!;
+      ata[c] = ata[pivot]!;
+      ata[pivot] = tmp;
+      const tmpY = aty[c]!;
+      aty[c] = aty[pivot]!;
+      aty[pivot] = tmpY;
+      const div = ata[c]![c]!;
+      if (Math.abs(div) < 1e-12) continue;
+      for (let r = 0; r < k; r++) {
+        if (r === c) continue;
+        const f = ata[r]![c]! / div;
+        for (let cc = c; cc < k; cc++) ata[r]![cc]! -= f * ata[c]![cc]!;
+        aty[r]! -= f * aty[c]!;
+      }
+    }
+    return aty.map((v, i) => (Math.abs(ata[i]![i]!) < 1e-12 ? 0 : v / ata[i]![i]!));
+  };
+  const errOf = (w: number[], useChains: boolean, p: SnapshotProtocol): number => {
+    const x = useChains ? x1(p) : x0(p);
+    let z = 0;
+    for (let j = 0; j < w.length; j++) z += w[j]! * x[j]!;
+    return Math.abs(Math.log(Math.exp(z) / p.mcap_usd!));
+  };
+  const errsWith: number[] = [];
+  const errsWithout: number[] = [];
+  for (let fold = 0; fold < 5; fold++) {
+    const test = live.filter((_, i) => foldOf(i) === fold);
+    const train = live.filter((_, i) => foldOf(i) !== fold);
+    const w1 = fitOls(train.map(x1), train.map((p) => Math.log(p.mcap_usd!)));
+    const w0 = fitOls(train.map(x0), train.map((p) => Math.log(p.mcap_usd!)));
+    for (const p of test) {
+      errsWith.push(errOf(w1, true, p));
+      errsWithout.push(errOf(w0, false, p));
+    }
+  }
+  const trainWf = live.filter((p) => listedBefore(p, WF_COMP_CUTOFF));
+  const testWf = live.filter((p) => p.listed_at !== null && p.listed_at >= WF_COMP_CUTOFF);
+  const w1Wf = fitOls(trainWf.map(x1), trainWf.map((p) => Math.log(p.mcap_usd!)));
+  const w0Wf = fitOls(trainWf.map(x0), trainWf.map((p) => Math.log(p.mcap_usd!)));
+  const wfWith = median(testWf.map((p) => errOf(w1Wf, true, p))) ?? 0;
+  const wfWithout = median(testWf.map((p) => errOf(w0Wf, false, p))) ?? 0;
+  const wFull = fitOls(live.map(x1), y);
+  return {
+    fiveWith: median(errsWith) ?? 0,
+    fiveWithout: median(errsWithout) ?? 0,
+    wfWith,
+    wfWithout,
+    coef: wFull[2] ?? 0,
+  };
+}
+
 /**
  * What the fits measured on data they were not trained on. The comparables compare the fitted
  * size curve against the flat category median the previous model used; the odds compare the
- * fitted logistic against always predicting the base rate. Both are 5-fold, deterministic.
+ * fitted logistic against always predicting the base rate. Both are 5-fold, deterministic —
+ * and both are repeated walk-forward (fitted on older listings, tested on newer), so every
+ * kept term passes two held-out tests, and the placebo and the rejected rules are shown
+ * failing the same two tests.
  */
 export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Validation {
   const live = liveComps(snapshot).slice().sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
@@ -501,34 +852,117 @@ export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Val
       if (predFlat / p.mcap_usd! < 2 && p.mcap_usd! / predFlat < 2) flatWithin += 1;
     }
   }
-  const rates = categoryTokenRates(snapshot, model);
-  const old = snapshot.protocols
-    .filter((p) => {
-      const age = ageDays(snapshot.as_of, p.listed_at);
-      return age !== null && age >= model.odds_min_age_days;
-    })
-    .slice()
-    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
-  let brier = 0;
-  let baseBrier = 0;
+  const compWf = compWalkForward(snapshot, model);
+  // The double-gate rule's own overall test: same 5-fold, curves with the extra gate.
+  const dgErrs: number[] = [];
+  let dgWithin = 0;
   for (let fold = 0; fold < 5; fold++) {
-    const test = old.filter((_, i) => foldOf(i) === fold);
-    const train = old.filter((_, i) => foldOf(i) !== fold);
-    const xs = train.map((p) => oddsFeatures(p, snapshot.as_of, rates, model));
-    const ys = train.map((p) => (isPreToken(p) ? 0 : 1));
-    const w = xs.length > 0 ? fitLogistic(xs, ys, model) : [0, 0, 0, 0, 0];
-    const base = ys.length > 0 ? ys.reduce((a, b) => a + b, 0) / ys.length : 0;
+    const test = live.filter((_, i) => foldOf(i) === fold);
+    const train = live.filter((_, i) => foldOf(i) !== fold);
+    const trainSnap: Snapshot = { ...snapshot, protocols: train };
+    const curves = sizeCurves(trainSnap, model, true);
     for (const p of test) {
-      const x = oddsFeatures(p, snapshot.as_of, rates, model);
-      let z = 0;
-      for (let j = 0; j < w.length; j++) z += w[j]! * x[j]!;
-      const pr = sigmoid(z);
-      const y = isPreToken(p) ? 0 : 1;
-      brier += (pr - y) * (pr - y);
-      baseBrier += (base - y) * (base - y);
+      const key = p.category ?? 'Uncategorised';
+      const curve = curves.byCategory.get(key) ?? curves.global;
+      const pred = Math.exp(curve.slope * Math.log(p.tvl_usd) + curve.intercept);
+      dgErrs.push(Math.abs(Math.log(pred / p.mcap_usd!)));
+      if (pred / p.mcap_usd! < 2 && p.mcap_usd! / pred < 2) dgWithin += 1;
     }
   }
-  const n = old.length;
+  const breadth = breadthTest(snapshot);
+  const rates = categoryTokenRates(snapshot, model);
+  const old = oddsTraining(snapshot, model);
+  const finalScores = oddsSpecScores('final', old, snapshot, rates, model);
+  const v3Scores = oddsSpecScores('v3', old, snapshot, rates, model);
+  const noGrowthScores = oddsSpecScores('no-growth', old, snapshot, rates, model);
+  const logAgeScores = oddsSpecScores('log-age', old, snapshot, rates, model);
+  const noCatScores = oddsSpecScores('no-cat', old, snapshot, rates, model);
+  const placeboScores = oddsSpecScores('placebo', old, snapshot, rates, model);
+  // The v3 spec's fitted log-TVL coefficient on all the training data: near zero.
+  const v3FullW = fitLogistic(
+    old.map((p) => oddsSpecFeatures('v3', p, snapshot, rates, model)),
+    old.map((p) => (isPreToken(p) ? 0 : 1)),
+    model,
+  );
+  // The hazard reading, tested and rejected: the derived 1-year launch hazard's
+  // correlation with age over the launch candidates, and its aggregate against the
+  // historical launches per protocol-year among the >=2y cohort.
+  const oddsFit = fitOdds(snapshot, model);
+  const hazard = hazardSummary(snapshot, oddsFit, rates, old, model);
+  const fmt = (n: number, d = 3): string => n.toFixed(d);
+  const terms: TermTest[] = [
+    {
+      term: 'Size curve (log-log, shrunk, slope capped)',
+      test_five_fold: `median |log err| x${Math.exp(median(logErrs) ?? 0).toFixed(2)} vs x${Math.exp(median(flatErrs) ?? 0).toFixed(2)} flat`,
+      test_walk_forward: `x${Math.exp(compWf.medianLogErr).toFixed(2)} vs x${Math.exp(compWf.flatMedianLogErr).toFixed(2)} flat (train ${compWf.nTrain}, test ${compWf.nTest})`,
+      outcome: 'kept',
+      note: 'Beats the flat category median on both held-out tests.',
+    },
+    {
+      term: 'Launch odds (age + category token rate)',
+      test_five_fold: `Brier ${fmt(finalScores.brier5)} vs ${fmt(finalScores.base5)} base rate`,
+      test_walk_forward: `Brier ${fmt(finalScores.brierWf)} vs ${fmt(finalScores.baseWf)} base (train ${finalScores.nWfTrain}, test ${finalScores.nWfTest})`,
+      outcome: 'kept',
+      note: 'Beats always predicting the base rate on both held-out tests.',
+    },
+    {
+      term: 'Category token rate, inside the odds',
+      test_five_fold: `dropping it: Brier ${fmt(noCatScores.brier5)} vs ${fmt(finalScores.brier5)} kept`,
+      test_walk_forward: `dropping it: Brier ${fmt(noCatScores.brierWf)} vs ${fmt(finalScores.brierWf)} kept`,
+      outcome: 'kept',
+      note: 'Without it the odds fall back to the base rate.',
+    },
+    {
+      term: 'Breadth (extra chains)',
+      test_five_fold: `median |log err| ${fmt(breadth.fiveWith)} with chains vs ${fmt(breadth.fiveWithout)} without`,
+      test_walk_forward: `${fmt(breadth.wfWith)} with vs ${fmt(breadth.wfWithout)} without; in-sample chains coefficient ${breadth.coef.toFixed(3)}`,
+      outcome: 'dropped',
+      note: 'Chains do not predict a live token’s market cap beyond TVL; the term prices worse held out.',
+    },
+    {
+      term: 'Seven-day growth, inside the odds',
+      test_five_fold: `Brier ${fmt(v3Scores.brier5)} with growth vs ${fmt(noGrowthScores.brier5)} without`,
+      test_walk_forward: `Brier ${fmt(v3Scores.brierWf)} with vs ${fmt(noGrowthScores.brierWf)} without`,
+      outcome: 'dropped',
+      note: 'Growth adds nothing held out. It is still shown on every row and drives the WAIT verdict.',
+    },
+    {
+      term: 'Log TVL, inside the odds',
+      test_five_fold: `Brier ${fmt(noGrowthScores.brier5)} with log TVL vs ${fmt(finalScores.brier5)} without (coefficient ${v3FullW[1]!.toFixed(3)})`,
+      test_walk_forward: `Brier ${fmt(noGrowthScores.brierWf)} with vs ${fmt(finalScores.brierWf)} without`,
+      outcome: 'dropped',
+      note: 'TVL carries no odds information once age and category are known. TVL still sets the value, through the size curve.',
+    },
+    {
+      term: 'Placebo (noise from the slug hash)',
+      test_five_fold: `Brier ${fmt(placeboScores.brier5)} with the noise term vs ${fmt(finalScores.brier5)} without`,
+      test_walk_forward: `Brier ${fmt(placeboScores.brierWf)} with vs ${fmt(finalScores.brierWf)} without`,
+      outcome: 'rejected',
+      note: 'The control: a term that must not help, and does not, on either test.',
+    },
+    {
+      term: 'Double-gate comps (category curve only when it also beats global held out)',
+      test_five_fold: `median |log err| x${Math.exp(median(dgErrs) ?? 0).toFixed(2)} vs x${Math.exp(median(logErrs) ?? 0).toFixed(2)} shrink-and-cap; within 2x ${Math.round((dgWithin / live.length) * 100)}% vs ${Math.round((logWithin / live.length) * 100)}%`,
+      test_walk_forward: `x${Math.exp(compWf.dgMedianLogErr).toFixed(2)} double-gate vs x${Math.exp(compWf.medianLogErr).toFixed(2)} shrink-and-cap (train ${compWf.nTrain}, test ${compWf.nTest})`,
+      outcome: 'rejected',
+      note: 'The extra gate prices worse overall, so the shrink-and-cap rule stays.',
+    },
+    {
+      term: 'Launch odds that fall with age (hazard reading)',
+      test_five_fold: `derived 1-year hazard rises with age (correlation ${hazard.corrAge.toFixed(2)}), not falls`,
+      test_walk_forward: `log-age spec Brier ${fmt(logAgeScores.brierWf)} vs ${fmt(v3Scores.brierWf)} linear age`,
+      outcome: 'rejected',
+      note: 'The odds stay the fitted prevalence, labelled as such. Expected launches next year from the hazard: ' +
+        `${hazard.expected.toFixed(1)} vs ${hazard.historical.toFixed(1)} at the historical rate.`,
+    },
+    {
+      term: 'Exit rule (WAIT at −25% in a week)',
+      test_five_fold: 'No future outcomes in the snapshot to test it against.',
+      test_walk_forward: 'Same: a risk rule, not a fitted term.',
+      outcome: 'rule',
+      note: 'Stated as a rule, never as a fitted number.',
+    },
+  ];
   return {
     comp_folds: 5,
     comp_n: live.length,
@@ -536,11 +970,76 @@ export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Val
     comp_loglog_median_log_err: median(logErrs) ?? 0,
     comp_loglog_within_2x: live.length > 0 ? logWithin / live.length : 0,
     comp_flat_within_2x: live.length > 0 ? flatWithin / live.length : 0,
+    comp_wf_median_log_err: compWf.medianLogErr,
+    comp_wf_flat_median_log_err: compWf.flatMedianLogErr,
+    comp_wf_n_train: compWf.nTrain,
+    comp_wf_n_test: compWf.nTest,
+    comp_double_gate_median_log_err: median(dgErrs) ?? 0,
+    comp_double_gate_within_2x: live.length > 0 ? dgWithin / live.length : 0,
+    comp_double_gate_wf_median_log_err: compWf.dgMedianLogErr,
+    breadth_five_fold_with: breadth.fiveWith,
+    breadth_five_fold_without: breadth.fiveWithout,
+    breadth_wf_with: breadth.wfWith,
+    breadth_wf_without: breadth.wfWithout,
+    breadth_coef: breadth.coef,
     odds_folds: 5,
-    odds_n: n,
-    odds_brier: n > 0 ? brier / n : 0,
-    odds_base_brier: n > 0 ? baseBrier / n : 0,
+    odds_n: old.length,
+    odds_brier: finalScores.brier5,
+    odds_base_brier: finalScores.base5,
+    odds_brier_wf: finalScores.brierWf,
+    odds_base_brier_wf: finalScores.baseWf,
+    odds_wf_n_train: finalScores.nWfTrain,
+    odds_wf_n_test: finalScores.nWfTest,
+    hazard_corr_age: hazard.corrAge,
+    hazard_expected_launches: hazard.expected,
+    hazard_historical_launches: hazard.historical,
+    terms,
   };
+}
+
+/** The hazard reading's summary: correlation of the derived 1-year launch hazard with
+ * age over the launch candidates, and its aggregate against the historical rate. */
+function hazardSummary(
+  snapshot: Snapshot,
+  fit: OddsFit,
+  rates: { byCategory: Map<string, number>; global: number },
+  old: SnapshotProtocol[],
+  model: ModelConstants = MODEL,
+): { corrAge: number; expected: number; historical: number } {
+  const sOf = (p: SnapshotProtocol, ageDaysValue: number): number => {
+    const ageYears = ageDaysValue / 365;
+    const x = [1, ageYears, rates.byCategory.get(p.category ?? 'Uncategorised') ?? rates.global];
+    let z = 0;
+    for (let j = 0; j < fit.coefficients.length; j++) z += fit.coefficients[j]! * x[j]!;
+    return 1 - sigmoid(z);
+  };
+  const candidates = snapshot.protocols.filter(isLaunchCandidate);
+  const hazards: number[] = [];
+  const ages: number[] = [];
+  for (const p of candidates) {
+    const age = ageDays(snapshot.as_of, p.listed_at) ?? model.unknown_age_days;
+    const s0 = sOf(p, age);
+    const s1 = sOf(p, age + 365);
+    hazards.push(s0 > 0 ? Math.max(0, (s0 - s1) / s0) : 0);
+    ages.push(age);
+  }
+  const n = hazards.length;
+  const meanH = n > 0 ? hazards.reduce((a, b) => a + b, 0) / n : 0;
+  const meanA = n > 0 ? ages.reduce((a, b) => a + b, 0) / n : 0;
+  let cov = 0;
+  let varH = 0;
+  let varA = 0;
+  for (let i = 0; i < n; i++) {
+    cov += (hazards[i]! - meanH) * (ages[i]! - meanA);
+    varH += (hazards[i]! - meanH) * (hazards[i]! - meanH);
+    varA += (ages[i]! - meanA) * (ages[i]! - meanA);
+  }
+  const corr = varH > 0 && varA > 0 ? cov / Math.sqrt(varH * varA) : 0;
+  const expected = hazards.reduce((a, b) => a + b, 0);
+  const oldAges = old.map((p) => ageDays(snapshot.as_of, p.listed_at) ?? 0);
+  const meanOldAge = oldAges.length > 0 ? oldAges.reduce((a, b) => a + b, 0) / oldAges.length / 365 : 0;
+  const historical = meanOldAge > 0 ? fit.base_rate / meanOldAge * n : 0;
+  return { corrAge: corr, expected, historical };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -607,18 +1106,61 @@ export function impliedValue(
   oddsFit: OddsFit,
   rates: { byCategory: Map<string, number>; global: number },
   model: ModelConstants = MODEL,
-): { implied: number; fdv: number; multiple: number; curve: SizeCurve; odds: number; breadthMult: number; age: number | null; growthPct: number; catRate: number } {
+): { implied: number; fdv: number; multiple: number; curve: SizeCurve; odds: number; age: number | null; growthPct: number; catRate: number; capital: number; hold: number; gasUsd: number; tbillUsd: number; net: number } {
   const age = ageDays(snapshot.as_of, protocol.listed_at);
   const curve = curveFor(protocol, curves);
   const { fdv, multiple } = fittedValue(protocol, curve, model);
   const odds = launchOdds(protocol, snapshot, oddsFit, rates, model);
-  const extraChains = Math.max(0, Math.min(protocol.chains.length - 1, model.breadth_max_chains));
-  const breadthMult = 1 + extraChains * model.breadth_per_chain;
   const rawGrowth = finite(protocol.change_7d, 0);
-  const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
+  const growthPct = Math.min(120, Math.max(-60, rawGrowth));
   const catRate = rates.byCategory.get(protocol.category ?? 'Uncategorised') ?? rates.global;
-  const implied = Math.max(1, Math.round(fdv * odds * breadthMult));
-  return { implied, fdv, multiple, curve, odds, breadthMult, age, growthPct, catRate };
+  const costs = costsFor(protocol, age, model);
+  const implied = Math.max(1, Math.round(fdv * odds));
+  return { implied, fdv, multiple, curve, odds, age, growthPct, catRate, capital: costs.capital, hold: costs.hold, gasUsd: costs.gasUsd, tbillUsd: costs.tbillUsd, net: Math.max(1, Math.round(implied - costs.gasUsd - costs.tbillUsd)) };
+}
+
+/** How much capital one farm position needs, from the protocol's own TVL. */
+function capitalFor(p: SnapshotProtocol): number {
+  if (p.tvl_usd >= 5_000_000_000) return 250;
+  if (p.tvl_usd >= 1_000_000_000) return 150;
+  if (p.tvl_usd >= 100_000_000) return 100;
+  return 50;
+}
+
+/** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
+function holdDaysFor(age: number | null): number {
+  if (age === null) return 30;
+  if (age < 180) return 60;
+  if (age < 365) return 45;
+  return 30;
+}
+
+/** What one transaction costs on a chain, in whole dollars of gas, from the chain's own fees. */
+function gasUsdFor(chain: string): number {
+  const c = chain.toLowerCase();
+  if (c === 'ethereum') return 8;
+  if (c === 'solana') return 0.1;
+  if (c === 'bitcoin' || c === 'tron' || c === 'bsc' || c === 'binance') return 1;
+  if (c.includes('base') || c.includes('arbitrum') || c.includes('optimism') || c.includes('polygon') || c.includes('linea') || c.includes('scroll') || c.includes('zksync') || c.includes('blast')) return 1;
+  return 3;
+}
+
+/** What the money would earn parked in Treasury bills instead, over the hold. */
+function tbillUsdFor(capital: number, hold: number, model: ModelConstants = MODEL): number {
+  return (capital * model.tbill_rate * hold) / 365;
+}
+
+/** The first chain a protocol names, or a neutral phrase. */
+function chainOf(p: SnapshotProtocol): string {
+  return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
+}
+
+/** What farming one row costs: its capital, hold, gas and forgone interest. */
+export function costsFor(p: SnapshotProtocol, age: number | null, model: ModelConstants = MODEL): { capital: number; hold: number; gasUsd: number; tbillUsd: number } {
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const gasUsd = gasUsdFor(chainOf(p));
+  return { capital, hold, gasUsd, tbillUsd: tbillUsdFor(capital, hold, model) };
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
@@ -669,10 +1211,14 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       fdv_source: s.curve.source,
       fdv_n: s.curve.n,
       launch_odds: s.odds,
-      breadth_multiplier: s.breadthMult,
       age_days: s.age,
       growth_pct: s.growthPct,
       category_token_rate: s.catRate,
+      capital_usd: s.capital,
+      hold_days: s.hold,
+      gas_usd: s.gasUsd,
+      tbill_usd: s.tbillUsd,
+      net_value_usd: s.net,
     },
     farm_steps: farmSteps(s.p, s.age, model, s.implied, s.odds).map(stepText),
   }));
@@ -696,35 +1242,11 @@ export function stepText(step: FarmStep): string {
   return s;
 }
 
-/** The first chain a protocol names, or a neutral phrase. */
-function chainOf(p: SnapshotProtocol): string {
-  return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
-}
-
-/** How much capital one farm position needs, from the protocol's own TVL. */
-function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 250;
-  if (p.tvl_usd >= 1_000_000_000) return 150;
-  if (p.tvl_usd >= 100_000_000) return 100;
-  return 50;
-}
-
-/** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
-function holdDaysFor(age: number | null): number {
-  if (age === null) return 30;
-  if (age < 180) return 60;
-  if (age < 365) return 45;
-  return 30;
-}
-
-/** What one transaction costs on a chain, in whole dollars of gas, from the chain's own fees. */
+/** What one transaction costs on a chain, in words, from the chain's own fees. */
 function gasFor(chain: string): string {
-  const c = chain.toLowerCase();
-  if (c === 'ethereum') return 'about $8 of gas';
-  if (c === 'solana') return 'under $0.10 of gas';
-  if (c === 'bitcoin' || c === 'tron' || c === 'bsc' || c === 'binance') return 'about $1 of gas';
-  if (c.includes('base') || c.includes('arbitrum') || c.includes('optimism') || c.includes('polygon') || c.includes('linea') || c.includes('scroll') || c.includes('zksync') || c.includes('blast')) return 'under $1 of gas';
-  return 'about $3 of gas';
+  const g = gasUsdFor(chain);
+  if (g < 1) return `under $${g.toFixed(2)} of gas`;
+  return `about $${g} of gas`;
 }
 
 /** The category's one action, in the words a farmer can follow. */
@@ -909,7 +1431,7 @@ export function buildLedger(snapshot: Snapshot, board: BoardRow[], setAside: Set
 }
 
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
-export function radarRow(row: BoardRow): RadarRow {
+export function radarRow(row: BoardRow, rankRange?: { lo: number; hi: number }): RadarRow {
   return {
     rank: row.rank,
     slug: row.slug,
@@ -928,11 +1450,79 @@ export function radarRow(row: BoardRow): RadarRow {
     fdv_source: row.model.fdv_source,
     fdv_n: row.model.fdv_n,
     launch_odds: row.model.launch_odds,
-    breadth_multiplier: row.model.breadth_multiplier,
     growth_pct: row.model.growth_pct,
     category_token_rate: row.model.category_token_rate,
+    capital_usd: row.model.capital_usd,
+    hold_days: row.model.hold_days,
+    gas_usd: row.model.gas_usd,
+    tbill_usd: row.model.tbill_usd,
+    net_value_usd: row.model.net_value_usd,
+    rank_lo: rankRange?.lo ?? row.rank,
+    rank_hi: rankRange?.hi ?? row.rank,
     farm_steps: row.farm_steps,
   };
+}
+
+/** A small deterministic PRNG (mulberry32): the bootstrap resamples are the same on every run. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Each board row's bootstrap rank range: refit the size curves on bootstrap resamples
+ * of the comparables (resampled within each category, so every category keeps its count;
+ * the odds fit stays fixed), rescore the board, and take the 5th to 95th percentile of
+ * each row's rank across refits. It is the size curve's uncertainty, stated as a rank
+ * range — a row whose range is wide is one the comparables do not pin down.
+ */
+export function bootstrapRankRanges(
+  snapshot: Snapshot,
+  board: BoardRow[],
+  oddsFit: OddsFit,
+  rates: { byCategory: Map<string, number>; global: number },
+  model: ModelConstants = MODEL,
+): Map<string, { lo: number; hi: number }> {
+  const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
+  const live = liveComps(snapshot);
+  const byCat = new Map<string, SnapshotProtocol[]>();
+  for (const p of live) {
+    const key = p.category ?? 'Uncategorised';
+    const list = byCat.get(key) ?? [];
+    list.push(p);
+    byCat.set(key, list);
+  }
+  const rand = mulberry32(model.bootstrap_seed);
+  const ranks = new Map<string, number[]>();
+  for (const r of board) ranks.set(r.slug, []);
+  for (let b = 0; b < model.bootstrap_iters; b++) {
+    const resampled: SnapshotProtocol[] = [];
+    for (const ps of byCat.values()) {
+      for (let i = 0; i < ps.length; i++) resampled.push(ps[Math.floor(rand() * ps.length)]!);
+    }
+    const bootSnap: Snapshot = { ...snapshot, protocols: resampled };
+    const curves = sizeCurves(bootSnap, model);
+    const scored = board.map((r) => {
+      const p = index.get(r.slug)!;
+      const v = impliedValue(p, snapshot, curves, oddsFit, rates, model);
+      return { slug: r.slug, implied: v.implied, tvl: p.tvl_usd };
+    });
+    scored.sort((a, b2) => b2.implied - a.implied || b2.tvl - a.tvl || (a.slug < b2.slug ? -1 : a.slug > b2.slug ? 1 : 0));
+    scored.forEach((s, i) => ranks.get(s.slug)!.push(i + 1));
+  }
+  const out = new Map<string, { lo: number; hi: number }>();
+  for (const [slug, rs] of ranks) {
+    const sorted = [...rs].sort((a, b) => a - b);
+    const at = (q: number): number => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)))]!;
+    out.set(slug, { lo: at(0.05), hi: at(0.95) });
+  }
+  return out;
 }
 
 /** Everything the dashboard renders, from the snapshot. */
@@ -941,13 +1531,19 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const live = liveRows(snapshot);
   const curves = sizeCurves(snapshot, model);
   const oddsFit = fitOdds(snapshot, model);
+  const rates = categoryTokenRates(snapshot, model);
   const validation = validate(snapshot, model);
+  const ranges = bootstrapRankRanges(snapshot, board, oddsFit, rates, model);
   const setAside = setAsideRows(snapshot, new Set(board.map((r) => r.slug)));
   const ledger = buildLedger(snapshot, board, setAside);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const curveList: SizeCurve[] = [...curves.byCategory.values()]
     .sort((a, b) => b.n - a.n || (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
   curveList.push(curves.global);
+  const curvePoints: CurvePoint[] = liveComps(snapshot)
+    .slice()
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+    .map((p) => ({ slug: p.slug, category: p.category ?? 'Uncategorised', tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd! }));
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -964,9 +1560,10 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     odds: oddsFit,
     validation,
     ledger,
-    rows: board.map(radarRow),
+    rows: board.map((r) => radarRow(r, ranges.get(r.slug))),
     live,
     set_aside: setAside,
+    curve_points: curvePoints,
   };
   return { board, radar };
 }
