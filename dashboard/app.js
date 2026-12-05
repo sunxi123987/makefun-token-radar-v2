@@ -1,4 +1,4 @@
-// Token Radar's plain dashboard (radar-3). It reads window.RADAR (written beside dashboard/
+// Token Radar's plain dashboard (radar-4). It reads window.RADAR (written beside dashboard/
 // by main.ts) and renders the ranked board, a filterable table, a per-protocol detail drawer
 // with the model's own inputs and the protocol's farm plan, plus the live-token and set-aside
 // views. No network: every byte it shows is in data.js.
@@ -387,7 +387,7 @@
       el('div', { class: 'formula' },
         'implied = round( fitted_value(TVL) x launch_odds x (1 + min(chains - 1, ' + m.breadth_max_chains + ') x ' + m.breadth_per_chain + ') )'
       ),
-      el('p', { class: 'sub', text: 'Fitted value: the size curve predicts log(market cap) from log(TVL) over the live-token protocols that carry a market cap (' + V.comp_n + ' of them), per category where the category has at least ' + m.comp_min_n + ' of them, else over all of them. The implied multiple is clamped to x' + m.comp_floor + '–x' + m.comp_cap + ' of TVL. Launch odds: a logistic regression on the ' + DATA.odds.n + ' protocols listed at least two years, outcome "has a token". Growth and age enter the value only through the odds; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
+      el('p', { class: 'sub', text: 'Fitted value: the size curve predicts log(market cap) from log(TVL) over the live-token protocols that carry a market cap (' + V.comp_n + ' of them), per category where the category has at least ' + m.comp_min_n + ' of them, else over all of them. A category’s slope is shrunk toward the global slope (' + m.comp_shrink_k + ' pseudo-observations of it) and capped at ' + m.comp_slope_cap + ', so a small category cannot price a protocol far larger than its own comparables on its own extrapolation. The implied multiple is clamped to x' + m.comp_floor + '–x' + m.comp_cap + ' of TVL. Launch odds: a logistic regression on the ' + DATA.odds.n + ' protocols listed at least two years, outcome "has a token". Growth and age enter the value only through the odds; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
       el('h3', { text: 'Size curves: log(market cap) = slope x log(TVL) + intercept' }),
       el('div', { class: 'table-wrap' },
         el('table', { class: 'comps' },

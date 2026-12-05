@@ -1,4 +1,4 @@
-// The token radar's model (radar-3): one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model (radar-4): one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // genuine launch candidate below the watchlist floor: the early rows the radar exists to find.
@@ -64,6 +64,10 @@ export interface ModelConstants {
   comp_min_n: number;
   comp_floor: number;
   comp_cap: number;
+  /** Pseudo-observations of the global slope a category's slope is shrunk toward. */
+  comp_shrink_k: number;
+  /** A category's slope never exceeds this: token value cannot grow faster than TVL forever. */
+  comp_slope_cap: number;
   odds_min_age_days: number;
   odds_shrink: number;
   odds_l2: number;
@@ -82,6 +86,8 @@ export const MODEL: ModelConstants = {
   comp_min_n: 8,
   comp_floor: 0.01,
   comp_cap: 5,
+  comp_shrink_k: 10,
+  comp_slope_cap: 1,
   odds_min_age_days: 730,
   odds_shrink: 10,
   odds_l2: 1,
@@ -92,7 +98,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -314,7 +320,15 @@ function liveComps(snapshot: Snapshot): SnapshotProtocol[] {
  * The fitted size curves, computed from the snapshot's own live-token protocols: for every
  * category with at least `comp_min_n` live protocols that carry both a market cap and a TVL,
  * the log-log fit of market cap on TVL; everything else uses the fit over all of them.
- * Deterministic: the snapshot is sealed, so the curves are the same on every run.
+ * A category's slope is shrunk toward the global slope (`comp_shrink_k` pseudo-observations
+ * of it) and capped at `comp_slope_cap`, with the intercept refit at the final slope: a
+ * category with few comparables must not price a protocol far larger than its own
+ * comparables on its own extrapolation. Dexs is the case that forced this: 11 comparables
+ * fit a slope of 1.78 with a standard error of 0.87, and that slope, extrapolated to a
+ * $376M protocol seven times larger than the biggest comparable, priced it 43x what the
+ * global curve would. Held out (5-fold) the shrunk, capped curves price better than the
+ * raw per-category fits. Deterministic: the snapshot is sealed, so the curves are the
+ * same on every run.
  */
 export function sizeCurves(snapshot: Snapshot, model: ModelConstants = MODEL): { byCategory: Map<string, SizeCurve>; global: SizeCurve } {
   const live = liveComps(snapshot);
@@ -338,7 +352,13 @@ export function sizeCurves(snapshot: Snapshot, model: ModelConstants = MODEL): {
       ps.map((p) => Math.log(p.mcap_usd!)),
     );
     if (fit === null) continue;
-    byCategory.set(category, { category, n: ps.length, slope: fit.slope, intercept: fit.intercept, source: 'category' });
+    const xs = ps.map((p) => Math.log(p.tvl_usd));
+    const ys = ps.map((p) => Math.log(p.mcap_usd!));
+    const meanX = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const meanY = ys.reduce((a, b) => a + b, 0) / ys.length;
+    const shrunk = (ps.length * fit.slope + model.comp_shrink_k * all.slope) / (ps.length + model.comp_shrink_k);
+    const slope = Math.min(shrunk, model.comp_slope_cap);
+    byCategory.set(category, { category, n: ps.length, slope, intercept: meanY - slope * meanX, source: 'category' });
   }
   return { byCategory, global };
 }
@@ -654,11 +674,19 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       growth_pct: s.growthPct,
       category_token_rate: s.catRate,
     },
-    farm_steps: farmSteps(s.p, s.age, model).map(stepText),
+    farm_steps: farmSteps(s.p, s.age, model, s.implied, s.odds).map(stepText),
   }));
 }
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+
+/** A short dollar figure for a farm step: $46.0M, $1.2K, never a raw integer. */
+function fmtUsdShort(n: number): string {
+  if (n >= 1e9) return '$' + (n / 1e9).toFixed(1) + 'B';
+  if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return '$' + Math.round(n / 1e3) + 'K';
+  return '$' + Math.round(n);
+}
 
 /** A step as one string: its action, then its cost and time, within the gate's 20..600 characters. */
 export function stepText(step: FarmStep): string {
@@ -765,15 +793,20 @@ function tbillFor(capital: number, hold: number, model: ModelConstants = MODEL):
 /**
  * A protocol's farm plan: ten steps, each an action with a cost and a time. The plan is derived
  * from the protocol's own record (category, chains, TVL, age, seven-day growth), never from a
- * hand-written list of names. Step 8 is the verdict: farm, or wait when the last week broke the
- * exit rule.
+ * hand-written list of names. Step 2 states the row's own fitted value and launch odds, so the
+ * position size is tied to what the model thinks the launch is worth, not just to the TVL.
+ * Step 8 is the verdict: farm, or wait when the last week broke the exit rule.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelConstants = MODEL): FarmStep[] {
+export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelConstants = MODEL, implied?: number, odds?: number): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const gas = gasFor(chain);
   const action = actionFor(p, capital, chain);
+  const valueNote =
+    implied !== undefined && odds !== undefined
+      ? ` The fitted value is ${fmtUsdShort(implied)} at ${Math.round(odds * 100)}% launch odds, so the $${capital} position is sized to that upside, not to the TVL.`
+      : '';
   const weekly = weeklyFor(p);
   const risk = riskFor(p);
   const verdict = verdictFor(p, model);
@@ -790,7 +823,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelC
       time: '5 minutes',
     },
     {
-      text: action,
+      text: `${action}${valueNote}`,
       cost: `$${capital} of capital and ${gas}`,
       time: '15 minutes to set up',
     },

@@ -1,4 +1,4 @@
-// Token Radar (radar-3): the entrypoint the grader runs.
+// Token Radar (radar-4): the entrypoint the grader runs.
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
 // genuine launch candidate with the fitted model in lib/model.ts, writes the ranked board to
