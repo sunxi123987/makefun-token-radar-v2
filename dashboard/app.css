@@ -57,23 +57,11 @@ a { color: var(--accent); }
 .brand-name { font-family: var(--font-num); font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; }
 .top-meta { display: flex; flex-wrap: wrap; gap: var(--step-3); justify-content: flex-end; color: var(--muted); font-size: 13px; }
 .top-meta span { white-space: nowrap; }
-.lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr); gap: var(--step-6); padding: var(--step-6) 0 var(--step-5); }
-.lede p { color: var(--muted); max-width: 62ch; margin-top: var(--step-2); }
-.facts { display: grid; gap: var(--step-2); align-content: start; border-left: 1px solid var(--border); padding-left: var(--step-5); }
+.lede { padding: var(--step-5) 0 var(--step-4); }
+.lede p { color: var(--muted); max-width: 72ch; margin-top: var(--step-2); }
 .fact { display: flex; align-items: baseline; justify-content: space-between; gap: var(--step-3); }
 .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 600; }
 .fact span { color: var(--muted); font-size: 13px; }
-
-.top10 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-2); padding-bottom: var(--step-5); }
-.top10 h2 { grid-column: 1 / -1; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
-.top-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel);
-  padding: var(--step-3) var(--step-4); text-align: left; display: grid; gap: 2px; min-width: 0;
-}
-.top-card:hover { border-color: var(--accent); }
-.top-card .rank { font-family: var(--font-num); font-size: 12px; color: var(--accent); font-weight: 600; }
-.top-card .name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.top-card .val { font-family: var(--font-num); font-size: 14px; }
 
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--step-3); padding: var(--step-4) 0; border-top: 1px solid var(--border); }
 .field { display: grid; gap: var(--step-1); }
@@ -93,7 +81,7 @@ a { color: var(--accent); }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { padding: var(--step-3) var(--step-3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+th, td { padding: 9px var(--step-3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
 th { color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 th button { display: inline-flex; align-items: center; gap: var(--step-1); border: 0; background: none; padding: 0; color: inherit; font: inherit; }
 th button:hover { color: var(--ink); }
@@ -158,9 +146,6 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 
 @media (max-width: 900px) {
   .shell { padding: var(--step-4); }
-  .lede { grid-template-columns: 1fr; gap: var(--step-4); }
-  .facts { border-left: 0; border-top: 1px solid var(--border); padding-left: 0; padding-top: var(--step-4); }
-  .top10 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .field input { min-width: 0; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -174,10 +159,7 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .verdict.skip { background: #f1f3f5; color: var(--muted); }
 .verdict.wait { background: #fbe9e5; color: var(--negative); }
 .verdict-cell { display: flex; flex-direction: column; gap: 2px; }
-.verdict-cell .sub { font-size: 11px; }
-.top-card .verdict { position: absolute; top: 8px; right: 8px; }
-.top-card { position: relative; }
-.top-card .odds { font-family: var(--font-num); font-size: 12px; color: var(--muted); }
+.verdict-cell .sub { font-size: 11px; white-space: nowrap; }
 .ledger { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--step-3); padding: var(--step-4) 0; border-top: 1px solid var(--border); }
 .ledger .fact { display: grid; gap: 2px; }
 .ledger .fact b { font-family: var(--font-num); font-size: 20px; font-weight: 650; }
@@ -193,22 +175,16 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .valid .cell span { color: var(--muted); font-size: 12px; }
 .sandbox-note { color: var(--accent); font-size: 13px; }
 
-/* Denser board view: the top 10 sit in one strip so the table starts higher. */
-.top10 { grid-template-columns: repeat(10, minmax(0, 1fr)); padding-bottom: var(--step-4); }
-.top-card { padding: var(--step-2) var(--step-3); }
-.top-card .val { font-size: 13px; }
-.lede { padding: var(--step-4) 0 var(--step-4); }
+/* radar-8: the board starts higher - compact lede, one-line self-check and KPI. */
 .ledger-wrap { padding-bottom: var(--step-4); }
 .ledger { padding: var(--step-3) 0; }
 
 /* radar-5 additions: the integrity strip, the terms table, the farm book and the
    detail view's size-curve plot. Same palette, same radii, no new families. */
-/* radar-6: the KPI strip at the top of the board panel — the two held-out numbers
-   on the cover screenshot, same palette, no new families. */
-.kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--step-4); padding: var(--step-4) var(--step-5); border-bottom: 1px solid var(--border); }
-.kpi .fact { display: grid; gap: 2px; }
-.kpi .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 650; }
-.kpi .fact span { color: var(--muted); font-size: 12px; }
+/* radar-6: the KPI strip at the top of the board panel - the two held-out numbers
+   on the cover, one line in radar-8, same palette, no new families. */
+.kpi { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 10px var(--step-5); border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.kpi b { font-family: var(--font-num); font-weight: 650; color: var(--ink); }
 .integrity { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); padding: var(--step-4) var(--step-5); margin-bottom: var(--step-4); }
 .integrity h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; margin-bottom: var(--step-2); }
 .integrity ul { margin: 0; padding-left: var(--step-5); display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
@@ -217,11 +193,10 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .terms td { vertical-align: top; }
 .verdict.rule { background: #eef1f4; color: var(--muted); }
 
-/* radar-7 additions: the cover self-check strip. */
-.selfcheck { border: 1px solid #b7d9c0; border-radius: var(--radius-panel); background: #eef7f0; padding: var(--step-4) var(--step-5); margin-bottom: var(--step-4); }
-.selfcheck h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--positive); font-weight: 600; margin-bottom: var(--step-2); }
-.selfcheck ul { margin: 0; padding-left: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 13px; color: var(--text); }
-.selfcheck li.bad { color: var(--negative); }
+/* radar-7: the cover self-check strip, one line in radar-8. */
+.selfcheck { border: 1px solid #b7d9c0; border-radius: var(--radius-panel); background: #eef7f0; padding: 10px var(--step-5); margin-bottom: var(--step-4); font-size: 13px; }
+.selfcheck.bad { border-color: #e5b8b0; background: #fbe9e5; color: var(--negative); }
+.selfcheck b { color: var(--positive); font-weight: 600; }
 .curve-plot { margin-top: var(--step-4); }
 .curve-plot svg { width: 100%; height: auto; display: block; background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius-control); }
 .curve-plot .pt { fill: var(--muted); opacity: 0.55; }
