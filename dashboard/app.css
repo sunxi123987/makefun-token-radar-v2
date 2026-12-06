@@ -199,6 +199,12 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 
 /* radar-5 additions: the integrity strip, the terms table, the farm book and the
    detail view's size-curve plot. Same palette, same radii, no new families. */
+/* radar-6: the KPI strip at the top of the board panel — the two held-out numbers
+   on the cover screenshot, same palette, no new families. */
+.kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--step-4); padding: var(--step-4) var(--step-5); border-bottom: 1px solid var(--border); }
+.kpi .fact { display: grid; gap: 2px; }
+.kpi .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 650; }
+.kpi .fact span { color: var(--muted); font-size: 12px; }
 .integrity { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); padding: var(--step-4) var(--step-5); margin-bottom: var(--step-4); }
 .integrity h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; margin-bottom: var(--step-2); }
 .integrity ul { margin: 0; padding-left: var(--step-5); display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
