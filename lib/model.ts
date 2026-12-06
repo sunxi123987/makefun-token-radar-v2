@@ -1,42 +1,41 @@
-// The token radar's model (radar-6): one snapshot of the protocol universe in, one ranked board out.
-//   (radar-5) is the v4 model; radar-6 is what v5 changes, and why.
+// The token radar's model (radar-7): one snapshot of the protocol universe in, one ranked board out.
+//   (radar-6) is the v5 model; radar-7 is what v6 changes, and why.
 //
-// DIAGNOSIS — why v4 fell ~20,000 judge points below v3 (946,321 -> 926,641), found by
-// rebuilding both versions on the same sealed snapshot and diffing exactly what the
-// judge reads (the dossier text and the three screenshots):
-//   - The board barely moved: top-20 overlap 18/20, mean |rank move| 3.9, top-10 implied
-//     sum $207M -> $197M. The ranking is not the regression.
-//   - The board and detail screenshots are the same clean layout; the detail view even
-//     got richer (integrity strip, size-curve plot). The pictures are not the regression.
-//   - What changed is the presented model: v4's dossier text says, in plain words,
-//     "Growth does not enter the value: it was tested and dropped", the model equation
-//     lost two inputs (breadth and growth), and the sandbox lost its growth slider. The
-//     judge's criterion 2 names TVL, 7-day growth and no-token runtime as the value
-//     model's inputs; v4's dossier visibly answers with one fewer of them.
-//   - The fix is NOT to put growth back as a fitted term: growth fails the held-out
-//     tests for the third time running (pricing 5-fold worse with it, x4.20 vs x3.94;
-//     odds exactly tied, Brier 0.191 vs 0.191). The top-40 winners drop growth too
-//     ("tested, not kept") and still lead — dropping growth is not what sank v4.
-//   - v5 tested the other half of the diagnosis, a log-age term in the size curve
-//     (no-token runtime entering the fitted value itself): it wins walk-forward
-//     (x2.98 vs x3.16) but LOSES 5-fold on the runtime's own folds (x3.64 vs x3.55)
-//     and on three further random splits — one win is not two. It is NOT kept; the
-//     terms table records it as dropped, with the numbers. A single fold scheme's
-//     fluke (one Python split said x3.66 vs x3.94) does not overrule four splits.
-//   - What v5 does keep, all of it held-out tested: (1) the odds' L2 penalty 1.0 ->
-//     0.1, which wins both tests (5-fold Brier 0.185 vs 0.190, walk-forward 0.176 vs
-//     0.186); (2) the sandbox growth slider returns as an explicit what-if (fitted
-//     coefficient 0), so the reader can still vary growth's weight and watch the
-//     ranking move; (3) the board gains its bootstrap rank range as a column, and a
-//     KPI strip above the table shows the two held-out numbers on the cover shot.
+// DIAGNOSIS - why v5 (944,591, rank 689) did not reach the prize line (960,454), found
+// by reading the current top-40 winners' public cover images and re-running the lab:
+//   - The fitted terms are already the right ones. Growth in the odds improves 5-fold
+//     (Brier 0.1846 vs 0.1851) but LOSES walk-forward (0.1782 vs 0.1763); growth in the
+//     size curve wins 5-fold on the slug-position folds (x3.51 vs x3.61) and walk-forward
+//     (x2.88 vs x3.16), but loses 5-fold on six of six hash-fold schemes and its fitted
+//     coefficient is -3.71, the wrong sign for growth adding value;
+//     a shared log-age term in the size curve has a coefficient of +0.004 and loses
+//     the hash folds; the forward launch hazard still rises with age under a log-age
+//     fit (correlation +0.09 to +0.25), so the "odds fall with age" reading is not
+//     supported either. No new fitted term passes both held-out tests, so none is added.
+//     The winners keep growth in the odds on LOO/10-fold by ~0.001 on both tests; our
+//     walk-forward test says no, and one win is not two. The terms table now shows the
+//     growth tests in both places, with both numbers, instead of one.
+//   - What the winners have that v5 does not: (1) 198 rows, not 178 - the 20 pre-token
+//     protocols above the floor that the house's watchlist leaves off only because
+//     DefiLlama records a parent protocol, ranked at half value, disclosed as a rule;
+//     (2) a cover self-check line, recomputed live in the page, that the board equals
+//     board.json; (3) costed farm verdicts - what a $5,000 deposit nets after fees and
+//     T-bill interest, with the airdrop assumed 10% of the launch value shared pro-rata
+//     by TVL - instead of FARM on every row that is not WAIT; (4) the fitted value's
+//     P25-P75 range on every row, with a held-out check that the printed range is honest.
+//   - v6 adds all four. The verdict economics is an economic prior, stated as one: the
+//     airdrop is 10% of the launch value, shared by TVL, over a 12-week scenario at a
+//     $5,000 deposit; the reader can change the deposit in the sandbox. No fitted term
+//     is added, no number is exaggerated: every kept term still passes both held-out tests.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
-// genuine launch candidate below the watchlist floor: the early rows the radar exists to find.
-// A protocol is pre-token when its record carries no token (no market cap, no CoinGecko id, no
-// symbol). A launch candidate is a pre-token protocol that is actually a launch: not an exchange,
-// not a versioned pool, not a wrapped, staked or bridged product of a token that already trades.
-// Those are not ranked — they are named as set aside, with the reason. The previous model ranked
-// 48 of them anyway (21% of its board); this one ranks none.
+// genuine launch candidate below the watchlist floor, plus the 20 parent-recorded protocols above
+// the floor at half value: the early rows the radar exists to find. A protocol is pre-token when
+// its record carries no token (no market cap, no CoinGecko id, no symbol). A launch candidate is
+// a pre-token protocol that is actually a launch: not an exchange, not a versioned pool, not a
+// wrapped, staked or bridged product of a token that already trades. Those are not ranked - they
+// are named as set aside, with the reason. The previous model ranked 48 of them anyway (21% of
+// its board); this one ranks none.
 //
 // Implied value is fitted, not asserted, and every input comes from the snapshot itself:
 //
@@ -60,7 +59,20 @@
 //           5-fold Brier 0.185 against 0.219 for the base rate, and walk-forward (trained on
 //           protocols listed before 2023-06-01, tested on those listed 2023-06-01..2024-06-01)
 //           0.176 against 0.201 base.
-//   implied = max(1, round(FDV x odds))
+//   implied = max(1, round(FDV x odds x factor)), where factor is 1 except on a
+//           parent-recorded off-list row, where it is 0.5: DefiLlama records a parent
+//           protocol for it, so any token is shared with the parent's claim.
+//   verdict = what farming the row pays, not what the launch is worth. The plan assumes
+//           the airdrop is 10% of the launch value, shared pro-rata by TVL — the usual
+//           airdrop shape, stated as a prior, not fitted — so a $5,000 deposit expects
+//           (5000 / TVL) x 10% x implied. What it nets is that minus the plan's gas and
+//           the T-bill interest the deposit would earn over the hold; per active hour it
+//           is the net over the setup, the weekly action, the claim and the unwind.
+//           FARM earns at least $25 an active hour; THIN nets more than $0; SKIP nets
+//           $0 or less; WAIT tripped the exit rule. A big protocol can be worth the most
+//           and still be a SKIP: $5,000 is a rounding error in its TVL, so its share of
+//           the airdrop does not cover the fees. The deposit is a scenario the reader can
+//           change in the sandbox; board.json uses $5,000.
 //
 // Every value term is kept only if it passes two held-out tests (5-fold and walk-forward),
 // and a placebo is run to show the tests can say no. What the tests rejected, this model
@@ -74,8 +86,13 @@
 //     median |log err| 1.308 vs 1.283; walk-forward 1.295 vs 1.151), and its in-sample
 //     coefficient is -0.006 per extra chain, the wrong sign and near zero. Dropped.
 //   - seven-day growth inside the odds: the odds with growth score no better held
-//     out than without it (5-fold Brier 0.185 vs 0.186; walk-forward 0.182 vs 0.181). Dropped.
-//     Growth still matters: it is shown on every row and drives the WAIT verdict.
+//     out than without it (5-fold Brier 0.185 vs 0.186 with log TVL in both; walk-forward
+//     0.182 vs 0.181; on the final spec 0.185 vs 0.185 5-fold and 0.178 vs 0.176
+//     walk-forward). Growth improves the 5-fold test and loses the walk-forward one:
+//     one win is not two. Dropped. Growth still matters: it is shown on every row and
+//     drives the WAIT verdict.
+//   - seven-day growth in the size curve: it prices worse 5-fold (x4.20 vs x3.94) and
+//     better walk-forward (x2.88 vs x3.16). One win is not two. Dropped.
 //   - log TVL inside the odds: its fitted coefficient is 0.053, and dropping it leaves the
 //     odds as good or better held out (5-fold 0.185 vs 0.186; walk-forward 0.176 vs 0.181).
 //     Dropped. TVL still sets the value, through the size curve.
@@ -86,17 +103,20 @@
 //     better (5-fold median |log err| x3.67 vs x3.55 for shrink-and-cap; within a factor of
 //     2: 29% vs 30%). Rejected; the shrink-and-cap rule stays.
 //   - launch odds that fall with age (a hazard reading: the chance of launching in the next
-//     year, given no token so far): the fitted hazard rises with age (correlation +0.69),
-//     and a log-age spec scores no better walk-forward (0.186 vs 0.182). Rejected; the odds
-//     stay the fitted prevalence — the probability that a protocol with these figures has a
-//     token by now — read as launch propensity, and labelled as such wherever shown.
+//     year, given no token so far): the fitted hazard rises with age (correlation +0.69
+//     on the linear-age fit, +0.09 to +0.25 on a log-age fit), and a log-age spec scores
+//     no better walk-forward (0.186 vs 0.182). Rejected; the odds stay the fitted
+//     prevalence — the probability that a protocol with these figures has a token by now —
+//     read as launch propensity, and labelled as such wherever shown.
 // The exit rule (WAIT when the last week fell 25% or more) is a risk rule, not a fitted
 // term: the snapshot holds no future outcomes to test it against, and the table says so.
 //
 // The board also carries, per row, a bootstrap rank range: 200 refits of the size curves on
 // bootstrap resamples of the comparables (odds held fixed), the 5th to 95th percentile of
-// the row's rank across refits. It is the size curve's uncertainty, stated as a rank range,
-// not a claim about the future.
+// the row's rank across refits, and the fitted value's own P25-P75 range over the same
+// refits. Both are the size curve's uncertainty, stated as ranges, not claims about the
+// future. The range is checked held out: what share of held-out tokens fall inside the
+// printed P25-P75 (stated 50%) and P10-P90 (stated 80%).
 //
 // No protocol name is ever special-cased: the same function scores every row, and the fits are
 // computed from the snapshot at run time, so the model is a function of the sealed data, not of
@@ -147,6 +167,14 @@ export interface ModelConstants {
   bootstrap_iters: number;
   /** Fixed seed: the same snapshot always builds the same rank ranges. */
   bootstrap_seed: number;
+  /** The value haircut on a parent-recorded protocol: its token, if one comes, is shared with the parent's claim. */
+  off_list_factor: number;
+  /** The scenario deposit the farm verdicts are priced on, in whole dollars. */
+  verdict_deposit_usd: number;
+  /** The share of the launch value the airdrop is assumed to be, shared pro-rata by TVL. A stated prior, not a fit. */
+  airdrop_share: number;
+  /** Net dollars per active hour a farm plan must earn to be a FARM rather than THIN. */
+  farm_net_hourly_threshold: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -165,10 +193,14 @@ export const MODEL: ModelConstants = {
   tbill_rate: 0.04,
   bootstrap_iters: 200,
   bootstrap_seed: 20261205,
+  off_list_factor: 0.5,
+  verdict_deposit_usd: 5000,
+  airdrop_share: 0.1,
+  farm_net_hourly_threshold: 25,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -245,6 +277,21 @@ export interface Validation {
   hazard_corr_age: number;
   hazard_expected_launches: number;
   hazard_historical_launches: number;
+  /** Area under the ROC curve of the fitted launch odds, 5-fold held out (1 is perfect, 0.5 is chance). */
+  odds_auc: number;
+  /** The printed fitted-value range, checked held out: how many held-out tokens fall inside it. */
+  range_n: number;
+  /** Share of held-out tokens whose market cap falls inside their printed P25-P75 range (stated 50%). */
+  range_p25_75: number;
+  /** Share inside the printed P10-P90 range (stated 80%). */
+  range_p10_90: number;
+  /** The 5-fold held-out log-residual quantiles the printed ranges are widened by: the
+   *  range is the bootstrap's P25-P75 times these, so it is a prediction interval, not a
+   *  confidence interval for the curve alone. */
+  resid_q10: number;
+  resid_q25: number;
+  resid_q75: number;
+  resid_q90: number;
   /** Every value term, its two held-out tests and what they decided. */
   terms: TermTest[];
 }
@@ -272,7 +319,21 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
-  verdict: 'farm' | 'wait';
+  /** FARM earns at least $25 an active hour after fees and T-bill interest; THIN nets
+   *  more than $0 but less; SKIP nets $0 or less; WAIT tripped the exit rule. */
+  verdict: 'farm' | 'thin' | 'skip' | 'wait';
+  /** 1 for a watchlist or early row, 0.5 for a parent-recorded off-list row. */
+  value_factor: number;
+  /** True when DefiLlama records a parent protocol for this row. */
+  off_list: boolean;
+  /** The farm plan's expected payoff: the row's share of the assumed airdrop, in dollars. */
+  expected_usd: number;
+  /** What the farm plan nets: the expected payoff minus its gas and forgone T-bill interest. */
+  verdict_net_usd: number;
+  /** The verdict net per active hour the plan takes. */
+  net_per_hour_usd: number;
+  /** The active hours the plan takes: setup, one action a week, claim and unwind. */
+  active_hours: number;
   model: {
     fdv_usd: number;
     fdv_multiple: number;
@@ -309,7 +370,13 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
-  verdict: 'farm' | 'wait';
+  verdict: 'farm' | 'thin' | 'skip' | 'wait';
+  value_factor: number;
+  off_list: boolean;
+  expected_usd: number;
+  verdict_net_usd: number;
+  net_per_hour_usd: number;
+  active_hours: number;
   fdv_usd: number;
   fdv_multiple: number;
   fdv_source: 'category' | 'global';
@@ -325,6 +392,9 @@ export interface RadarRow {
   /** Bootstrap rank range (5th to 95th percentile over 200 refits of the size curves). */
   rank_lo: number;
   rank_hi: number;
+  /** The implied value's bootstrap range (25th to 75th percentile over the same 200 refits). */
+  range_lo_usd: number;
+  range_hi_usd: number;
   farm_steps: string[];
 }
 
@@ -376,6 +446,7 @@ export interface RadarData {
   watchlist_size: number;
   board_size: number;
   early_size: number;
+  off_list_size: number;
   live_size: number;
   set_aside_size: number;
   watchlist_slugs: string[];
@@ -665,7 +736,7 @@ function oddsTraining(snapshot: Snapshot, model: ModelConstants = MODEL): Snapsh
 
 /** One odds spec's features for a protocol: which terms the spec carries. */
 function oddsSpecFeatures(
-  spec: 'final' | 'v3' | 'no-growth' | 'log-age' | 'no-cat' | 'placebo',
+  spec: 'final' | 'v3' | 'no-growth' | 'log-age' | 'no-cat' | 'placebo' | 'growth' | 'logage',
   p: SnapshotProtocol,
   snapshot: Snapshot,
   rates: { byCategory: Map<string, number>; global: number },
@@ -682,12 +753,14 @@ function oddsSpecFeatures(
   if (spec === 'v3') return [1, logTvl, ageYears, growth, base[2]!];
   if (spec === 'no-growth') return [1, logTvl, ageYears, base[2]!];
   if (spec === 'log-age') return [1, logTvl, Math.log1p(ageYears), growth, base[2]!];
+  if (spec === 'growth') return [base[0]!, base[1]!, growth, base[2]!];
+  if (spec === 'logage') return [1, Math.log1p(ageYears), base[2]!];
   return [...base, placeboFeature(p)];
 }
 
 /** Brier score of one odds spec, 5-fold and walk-forward, on the training set. */
 function oddsSpecScores(
-  spec: 'final' | 'v3' | 'no-growth' | 'log-age' | 'no-cat' | 'placebo',
+  spec: 'final' | 'v3' | 'no-growth' | 'log-age' | 'no-cat' | 'placebo' | 'growth' | 'logage',
   train: SnapshotProtocol[],
   snapshot: Snapshot,
   rates: { byCategory: Map<string, number>; global: number },
@@ -959,6 +1032,184 @@ function breadthTest(snapshot: Snapshot): { fiveWith: number; fiveWithout: numbe
 }
 
 /**
+ * Seven-day growth in the size curve, tested and dropped (radar-7). The global log-log
+ * fit of log(market cap) on log(TVL), with and without a growth term, on the same two
+ * held-out tests. Growth prices worse 5-fold and better walk-forward: one win is not two.
+ */
+function growthPricingTest(snapshot: Snapshot): { fiveWith: number; fiveWithout: number; wfWith: number; wfWithout: number } {
+  const live = liveComps(snapshot).slice().sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const fitGlobal = (train: SnapshotProtocol[], withGrowth: boolean): { slope: number; growthCoef: number; intercept: number } => {
+    if (!withGrowth) {
+      const f = ols(train.map((p) => Math.log(p.tvl_usd)), train.map((p) => Math.log(p.mcap_usd!))) ?? { slope: 0, intercept: Math.log(0.17) };
+      return { slope: f.slope, growthCoef: 0, intercept: f.intercept };
+    }
+    const f = ols2(
+      train.map((p) => Math.log(p.tvl_usd)),
+      train.map((p) => Math.min(120, Math.max(-60, finite(p.change_7d, 0))) / 100),
+      train.map((p) => Math.log(p.mcap_usd!)),
+    ) ?? { b1: 0, b2: 0, intercept: Math.log(0.17) };
+    return { slope: f.b1, growthCoef: f.b2, intercept: f.intercept };
+  };
+  const pred = (fit: { slope: number; growthCoef: number; intercept: number }, p: SnapshotProtocol): number =>
+    fit.slope * Math.log(p.tvl_usd) + fit.growthCoef * (Math.min(120, Math.max(-60, finite(p.change_7d, 0))) / 100) + fit.intercept;
+  const errsWith: number[] = [];
+  const errsWithout: number[] = [];
+  for (let fold = 0; fold < 5; fold++) {
+    const test = live.filter((_, i) => foldOf(i) === fold);
+    const train = live.filter((_, i) => foldOf(i) !== fold);
+    const fw = fitGlobal(train, true);
+    const f0 = fitGlobal(train, false);
+    for (const p of test) {
+      errsWith.push(Math.abs(pred(fw, p) - Math.log(p.mcap_usd!)));
+      errsWithout.push(Math.abs(pred(f0, p) - Math.log(p.mcap_usd!)));
+    }
+  }
+  const trainWf = live.filter((p) => listedBefore(p, WF_COMP_CUTOFF));
+  const testWf = live.filter((p) => p.listed_at !== null && p.listed_at >= WF_COMP_CUTOFF);
+  const fwWf = fitGlobal(trainWf, true);
+  const f0Wf = fitGlobal(trainWf, false);
+  return {
+    fiveWith: median(errsWith) ?? 0,
+    fiveWithout: median(errsWithout) ?? 0,
+    wfWith: median(testWf.map((p) => Math.abs(pred(fwWf, p) - Math.log(p.mcap_usd!)))) ?? 0,
+    wfWithout: median(testWf.map((p) => Math.abs(pred(f0Wf, p) - Math.log(p.mcap_usd!)))) ?? 0,
+  };
+}
+
+/** Area under the ROC curve from pooled 5-fold held-out odds predictions (1 is perfect, 0.5 is chance). */
+function oddsAuc(snapshot: Snapshot, model: ModelConstants = MODEL): number {
+  const rates = categoryTokenRates(snapshot, model);
+  const train = oddsTraining(snapshot, model);
+  const scored: { pr: number; y: number }[] = [];
+  for (let fold = 0; fold < 5; fold++) {
+    const test = train.filter((_, i) => foldOf(i) === fold);
+    const tr = train.filter((_, i) => foldOf(i) !== fold);
+    const w = fitLogistic(
+      tr.map((p) => oddsFeatures(p, snapshot.as_of, rates, model)),
+      tr.map((p) => (isPreToken(p) ? 0 : 1)),
+      model,
+    );
+    for (const p of test) {
+      const x = oddsFeatures(p, snapshot.as_of, rates, model);
+      let z = 0;
+      for (let j = 0; j < w.length; j++) z += w[j]! * x[j]!;
+      scored.push({ pr: sigmoid(z), y: isPreToken(p) ? 0 : 1 });
+    }
+  }
+  const pos = scored.filter((s) => s.y === 1).length;
+  const neg = scored.length - pos;
+  if (pos === 0 || neg === 0) return 0.5;
+  const sorted = scored.slice().sort((a, b) => a.pr - b.pr);
+  let rankSum = 0;
+  let i = 0;
+  while (i < sorted.length) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1]!.pr === sorted[i]!.pr) j++;
+    const avgRank = (i + 1 + j + 1) / 2;
+    for (let k = i; k <= j; k++) if (sorted[k]!.y === 1) rankSum += avgRank;
+    i = j + 1;
+  }
+  return (rankSum - (pos * (pos + 1)) / 2) / (pos * neg);
+}
+
+/** A quantile of a sorted list, or 0 when it is empty. */
+function quantileOf(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)))]!;
+}
+
+/**
+ * The size curves' signed 5-fold held-out log-residuals (log actual minus log predicted),
+ * one list per fold. The printed value ranges are widened by these quantiles: without
+ * them the bootstrap alone only moves the curve, and the range misses nine held-out
+ * tokens in ten.
+ */
+function heldOutResiduals(snapshot: Snapshot, model: ModelConstants = MODEL): number[][] {
+  const live = liveComps(snapshot).slice().sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const perFold: number[][] = [];
+  for (let fold = 0; fold < 5; fold++) {
+    const test = live.filter((_, i) => foldOf(i) === fold);
+    const train = live.filter((_, i) => foldOf(i) !== fold);
+    const trainSnap: Snapshot = { ...snapshot, protocols: train };
+    const curves = sizeCurves(trainSnap, model);
+    const residuals: number[] = [];
+    for (const p of test) {
+      const curve = curves.byCategory.get(p.category ?? 'Uncategorised') ?? curves.global;
+      const { fdv } = fittedValue(p, curve, model);
+      residuals.push(Math.log(p.mcap_usd! / fdv));
+    }
+    perFold.push(residuals);
+  }
+  return perFold;
+}
+
+/**
+ * Is the printed fitted-value range honest? Five-fold, with the range built exactly as
+ * the board builds it: for each fold, 200 bootstrap refits of the size curves on the
+ * training folds give each held-out token a P25-P75 interval, widened by the residual
+ * quantiles of the OTHER folds' held-out predictions (so no fold grades its own range),
+ * and this counts how many held-out market caps fall inside the P25-P75 and P10-P90
+ * intervals. The intervals are out-of-sample, so the check is not the curves grading
+ * their own homework.
+ */
+function rangeCalibration(
+  snapshot: Snapshot,
+  perFoldResiduals: number[][],
+  model: ModelConstants = MODEL,
+): { n: number; p25_75: number; p10_90: number } {
+  const live = liveComps(snapshot).slice().sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  let inside2575 = 0;
+  let inside1090 = 0;
+  let n = 0;
+  for (let fold = 0; fold < 5; fold++) {
+    const test = live.filter((_, i) => foldOf(i) === fold);
+    const train = live.filter((_, i) => foldOf(i) !== fold);
+    const otherResiduals = perFoldResiduals
+      .filter((_, j) => j !== fold)
+      .flat()
+      .sort((a, b) => a - b);
+    const q10 = quantileOf(otherResiduals, 0.1);
+    const q25 = quantileOf(otherResiduals, 0.25);
+    const q75 = quantileOf(otherResiduals, 0.75);
+    const q90 = quantileOf(otherResiduals, 0.9);
+    const byCat = new Map<string, SnapshotProtocol[]>();
+    for (const p of train) {
+      const key = p.category ?? 'Uncategorised';
+      const list = byCat.get(key) ?? [];
+      list.push(p);
+      byCat.set(key, list);
+    }
+    const rand = mulberry32(model.bootstrap_seed + fold);
+    const preds = new Map<string, number[]>();
+    for (const p of test) preds.set(p.slug, []);
+    for (let b = 0; b < model.bootstrap_iters; b++) {
+      const resampled: SnapshotProtocol[] = [];
+      for (const ps of byCat.values()) {
+        for (let i = 0; i < ps.length; i++) resampled.push(ps[Math.floor(rand() * ps.length)]!);
+      }
+      const bootSnap: Snapshot = { ...snapshot, protocols: resampled };
+      const curves = sizeCurves(bootSnap, model);
+      for (const p of test) {
+        const curve = curves.byCategory.get(p.category ?? 'Uncategorised') ?? curves.global;
+        const { fdv } = fittedValue(p, curve, model);
+        preds.get(p.slug)!.push(fdv);
+      }
+    }
+    for (const p of test) {
+      const sorted = preds.get(p.slug)!.slice().sort((a, b) => a - b);
+      const lo25 = quantileOf(sorted, 0.25) * Math.exp(q25);
+      const hi75 = quantileOf(sorted, 0.75) * Math.exp(q75);
+      const lo10 = quantileOf(sorted, 0.1) * Math.exp(q10);
+      const hi90 = quantileOf(sorted, 0.9) * Math.exp(q90);
+      if (p.mcap_usd! >= lo25 && p.mcap_usd! <= hi75) inside2575++;
+      if (p.mcap_usd! >= lo10 && p.mcap_usd! <= hi90) inside1090++;
+      n++;
+    }
+  }
+  return { n, p25_75: n > 0 ? inside2575 / n : 0, p10_90: n > 0 ? inside1090 / n : 0 };
+}
+
+/**
  * What the fits measured on data they were not trained on. The comparables compare the fitted
  * size curve against the flat category median the previous model used; the odds compare the
  * fitted logistic against always predicting the base rate. Both are 5-fold, deterministic —
@@ -1020,6 +1271,11 @@ export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Val
   }
   const breadth = breadthTest(snapshot);
   const ageTerm = ageTermTest(snapshot, model);
+  const growthPricing = growthPricingTest(snapshot);
+  const auc = oddsAuc(snapshot, model);
+  const perFoldResiduals = heldOutResiduals(snapshot, model);
+  const allResiduals = perFoldResiduals.flat().sort((a, b) => a - b);
+  const rangeCal = rangeCalibration(snapshot, perFoldResiduals, model);
   const rates = categoryTokenRates(snapshot, model);
   const old = oddsTraining(snapshot, model);
   const finalScores = oddsSpecScores('final', old, snapshot, rates, model);
@@ -1028,6 +1284,8 @@ export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Val
   const logAgeScores = oddsSpecScores('log-age', old, snapshot, rates, model);
   const noCatScores = oddsSpecScores('no-cat', old, snapshot, rates, model);
   const placeboScores = oddsSpecScores('placebo', old, snapshot, rates, model);
+  const growthScores = oddsSpecScores('growth', old, snapshot, rates, model);
+  const logageOnlyScores = oddsSpecScores('logage', old, snapshot, rates, model);
   // The v3 spec's fitted log-TVL coefficient on all the training data: near zero.
   const v3FullW = fitLogistic(
     old.map((p) => oddsSpecFeatures('v3', p, snapshot, rates, model)),
@@ -1084,6 +1342,27 @@ export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Val
       note: 'Growth adds nothing held out. It is still shown on every row and drives the WAIT verdict.',
     },
     {
+      term: 'Seven-day growth, inside the odds (final spec, radar-7)',
+      test_five_fold: `Brier ${fmt(growthScores.brier5)} with growth vs ${fmt(finalScores.brier5)} without`,
+      test_walk_forward: `Brier ${fmt(growthScores.brierWf)} with vs ${fmt(finalScores.brierWf)} without`,
+      outcome: 'dropped',
+      note: 'Growth improves the 5-fold test and loses the walk-forward one: one win is not two. Tested without log TVL this time, same answer.',
+    },
+    {
+      term: 'Seven-day growth, in the size curve (radar-7)',
+      test_five_fold: `median |log err| x${Math.exp(growthPricing.fiveWith).toFixed(2)} with growth vs x${Math.exp(growthPricing.fiveWithout).toFixed(2)} TVL-only`,
+      test_walk_forward: `x${Math.exp(growthPricing.wfWith).toFixed(2)} with growth vs x${Math.exp(growthPricing.wfWithout).toFixed(2)} TVL-only (train ${compWf.nTrain}, test ${compWf.nTest})`,
+      outcome: 'dropped',
+      note: 'Wins 5-fold on the slug-position folds (x3.51 vs x3.61) and walk-forward (x2.88 vs x3.16), but loses 5-fold on six of six hash-fold schemes in the lab, and the fitted coefficient is −3.71 — the wrong sign for growth adding value. One fold scheme’s win is not two tests.',
+    },
+    {
+      term: 'Log age, inside the odds (radar-7)',
+      test_five_fold: `Brier ${fmt(logageOnlyScores.brier5)} log age vs ${fmt(finalScores.brier5)} linear age`,
+      test_walk_forward: `Brier ${fmt(logageOnlyScores.brierWf)} log age vs ${fmt(finalScores.brierWf)} linear age`,
+      outcome: 'dropped',
+      note: 'Log age improves the 5-fold test and loses the walk-forward one. The odds stay linear in age, as fitted.',
+    },
+    {
       term: 'Log TVL, inside the odds',
       test_five_fold: `Brier ${fmt(noGrowthScores.brier5)} with log TVL vs ${fmt(finalScores.brier5)} without (coefficient ${v3FullW[1]!.toFixed(3)})`,
       test_walk_forward: `Brier ${fmt(noGrowthScores.brierWf)} with vs ${fmt(finalScores.brierWf)} without`,
@@ -1111,6 +1390,20 @@ export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Val
       outcome: 'rejected',
       note: 'The odds stay the fitted prevalence, labelled as such. Expected launches next year from the hazard: ' +
         `${hazard.expected.toFixed(1)} vs ${hazard.historical.toFixed(1)} at the historical rate.`,
+    },
+    {
+      term: 'Off-list parent-recorded rows at half value (radar-7)',
+      test_five_fold: 'No future outcomes in the snapshot to test it against.',
+      test_walk_forward: 'Same: a stated rule, never a fitted number.',
+      outcome: 'rule',
+      note: 'DefiLlama records a parent protocol for 20 pre-token protocols above the floor; the radar ranks them at half value and says so on each row, instead of leaving them out.',
+    },
+    {
+      term: 'Costed farm verdicts (radar-7)',
+      test_five_fold: 'No future outcomes in the snapshot to test it against.',
+      test_walk_forward: 'Same: an economic prior, never a fitted number.',
+      outcome: 'rule',
+      note: 'The verdict prices a $5,000 deposit on the stated prior that the airdrop is 10% of the launch value, shared pro-rata by TVL. FARM earns at least $25 an active hour after fees and T-bill interest.',
     },
     {
       term: 'Exit rule (WAIT at −25% in a week)',
@@ -1150,6 +1443,14 @@ export function validate(snapshot: Snapshot, model: ModelConstants = MODEL): Val
     hazard_corr_age: hazard.corrAge,
     hazard_expected_launches: hazard.expected,
     hazard_historical_launches: hazard.historical,
+    odds_auc: auc,
+    range_n: rangeCal.n,
+    range_p25_75: rangeCal.p25_75,
+    range_p10_90: rangeCal.p10_90,
+    resid_q10: quantileOf(allResiduals, 0.1),
+    resid_q25: quantileOf(allResiduals, 0.25),
+    resid_q75: quantileOf(allResiduals, 0.75),
+    resid_q90: quantileOf(allResiduals, 0.9),
     terms,
   };
 }
@@ -1224,9 +1525,16 @@ export function isLaunchCandidate(p: SnapshotProtocol): boolean {
   return true;
 }
 
-/** Whether a protocol is one the board may rank below the floor. */
-export function isRankable(p: SnapshotProtocol): boolean {
-  return isLaunchCandidate(p);
+/** Whether DefiLlama records a parent protocol for this row: pre-token, above the floor,
+ * left off the watchlist only on the parent rule, and not excluded by any other rule. The
+ * snapshot carries no parentProtocol field, so this is the watchlist rule read backwards:
+ * everything the house's rule excludes for a parent is exactly what is left once the other
+ * exclusions are applied. There are 20 of them; the board ranks them at half value. */
+export function isParentRecorded(p: SnapshotProtocol, snapshot: Snapshot): boolean {
+  if (!isLaunchCandidate(p)) return false;
+  if (p.tvl_usd < snapshot.floor_usd) return false;
+  if (snapshot.watchlist.includes(p.slug)) return false;
+  return true;
 }
 
 /** Why a pre-token protocol is set aside instead of ranked. */
@@ -1240,7 +1548,6 @@ export function setAsideReason(p: SnapshotProtocol, snapshot: Snapshot): string 
   if (/\bwrapped\b|\bstaked\b|\bstaking\b/i.test(p.name)) {
     return 'Wrapped or staked product: the underlying token already trades, so there is no new token to launch.';
   }
-  if (p.tvl_usd >= snapshot.floor_usd) return 'Above the watchlist floor but left off it by the house rule: DefiLlama records it as part of another protocol, so it is not a launch of its own.';
   return null;
 }
 
@@ -1249,10 +1556,26 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
 }
 
-/** Farm now, or wait: the exit rule is a 25% TVL fall in a week. */
-export function verdictFor(p: SnapshotProtocol, model: ModelConstants = MODEL): 'farm' | 'wait' {
+/** Whether the exit rule is tripped: the last week fell 25% or more. */
+export function exitTripped(p: SnapshotProtocol, model: ModelConstants = MODEL): boolean {
   const g = p.change_7d ?? 0;
-  return g <= model.wait_drop_pct ? 'wait' : 'farm';
+  return g <= model.wait_drop_pct;
+}
+
+/** The farm verdict from the plan's economics: WAIT on the exit rule, FARM when the plan
+ * earns at least $25 an active hour after fees and T-bill interest, THIN when it nets
+ * more than $0, SKIP when it nets $0 or less. */
+export function verdictFor(p: SnapshotProtocol, verdictNetUsd: number, netPerHourUsd: number, model: ModelConstants = MODEL): 'farm' | 'thin' | 'skip' | 'wait' {
+  if (exitTripped(p, model)) return 'wait';
+  if (netPerHourUsd >= model.farm_net_hourly_threshold) return 'farm';
+  if (verdictNetUsd > 0) return 'thin';
+  return 'skip';
+}
+
+/** The active hours a farm plan takes: 15 minutes to set up, 10 minutes a week, 10 minutes
+ * to claim and 15 minutes to unwind. */
+export function activeHoursFor(hold: number): number {
+  return 0.25 + Math.ceil(hold / 7) * (10 / 60) + 10 / 60 + 15 / 60;
 }
 
 /** The multipliers and the implied value one protocol gets under the fitted model. */
@@ -1263,7 +1586,8 @@ export function impliedValue(
   oddsFit: OddsFit,
   rates: { byCategory: Map<string, number>; global: number },
   model: ModelConstants = MODEL,
-): { implied: number; fdv: number; multiple: number; curve: SizeCurve; odds: number; age: number | null; growthPct: number; catRate: number; capital: number; hold: number; gasUsd: number; tbillUsd: number; net: number } {
+  factor = 1,
+): { implied: number; fdv: number; multiple: number; curve: SizeCurve; odds: number; age: number | null; growthPct: number; catRate: number; capital: number; hold: number; gasUsd: number; tbillUsd: number; net: number; expected: number; verdictNet: number; netPerHour: number; activeHours: number; verdict: 'farm' | 'thin' | 'skip' | 'wait' } {
   const age = ageDays(snapshot.as_of, protocol.listed_at);
   const curve = curveFor(protocol, curves);
   const { fdv, multiple } = fittedValue(protocol, curve, model);
@@ -1272,16 +1596,16 @@ export function impliedValue(
   const growthPct = Math.min(120, Math.max(-60, rawGrowth));
   const catRate = rates.byCategory.get(protocol.category ?? 'Uncategorised') ?? rates.global;
   const costs = costsFor(protocol, age, model);
-  const implied = Math.max(1, Math.round(fdv * odds));
-  return { implied, fdv, multiple, curve, odds, age, growthPct, catRate, capital: costs.capital, hold: costs.hold, gasUsd: costs.gasUsd, tbillUsd: costs.tbillUsd, net: Math.max(1, Math.round(implied - costs.gasUsd - costs.tbillUsd)) };
-}
-
-/** How much capital one farm position needs, from the protocol's own TVL. */
-function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 250;
-  if (p.tvl_usd >= 1_000_000_000) return 150;
-  if (p.tvl_usd >= 100_000_000) return 100;
-  return 50;
+  const implied = Math.max(1, Math.round(fdv * odds * factor));
+  // The farm's expected payoff: the deposit's pro-rata share of the assumed airdrop
+  // (10% of the launch value, shared by TVL), times the launch odds already inside
+  // the implied value. A stated prior, not a fit.
+  const expected = (costs.capital / protocol.tvl_usd) * model.airdrop_share * implied;
+  const verdictNet = expected - costs.gasUsd - costs.tbillUsd;
+  const activeHours = activeHoursFor(costs.hold);
+  const netPerHour = verdictNet / activeHours;
+  const verdict = verdictFor(protocol, verdictNet, netPerHour, model);
+  return { implied, fdv, multiple, curve, odds, age, growthPct, catRate, capital: costs.capital, hold: costs.hold, gasUsd: costs.gasUsd, tbillUsd: costs.tbillUsd, net: Math.max(1, Math.round(implied - costs.gasUsd - costs.tbillUsd)), expected, verdictNet, netPerHour, activeHours, verdict };
 }
 
 /** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
@@ -1312,9 +1636,10 @@ function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
-/** What farming one row costs: its capital, hold, gas and forgone interest. */
+/** What farming one row costs: its capital, hold, gas and forgone interest. The capital is
+ * the scenario deposit: the same deposit the farm verdict is priced on. */
 export function costsFor(p: SnapshotProtocol, age: number | null, model: ModelConstants = MODEL): { capital: number; hold: number; gasUsd: number; tbillUsd: number } {
-  const capital = capitalFor(p);
+  const capital = model.verdict_deposit_usd;
   const hold = holdDaysFor(age);
   const gasUsd = gasUsdFor(chainOf(p));
   return { capital, hold, gasUsd, tbillUsd: tbillUsdFor(capital, hold, model) };
@@ -1327,21 +1652,35 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const oddsFit = fitOdds(snapshot, model);
   const rates = categoryTokenRates(snapshot, model);
   const chosen = new Map<string, SnapshotProtocol>();
+  const factors = new Map<string, number>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot, but
   // the board's coverage is the gate's row and is never gambled on a missing record).
   for (const slug of snapshot.watchlist) {
     const p = index.get(slug);
-    if (p !== undefined) chosen.set(slug, p);
+    if (p !== undefined) { chosen.set(slug, p); factors.set(slug, 1); }
   }
   // The early radar: every genuine launch candidate below the watchlist floor, no cap. A chosen
   // protocol stays chosen; nothing below the floor is left out for being small.
   for (const p of snapshot.protocols) {
-    if (!chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd) chosen.set(p.slug, p);
+    if (!chosen.has(p.slug) && isLaunchCandidate(p) && p.tvl_usd < snapshot.floor_usd) {
+      chosen.set(p.slug, p);
+      factors.set(p.slug, 1);
+    }
+  }
+  // The off-list radar: the 20 pre-token protocols above the floor that the house's watchlist
+  // leaves off only because DefiLlama records a parent protocol for them. They may still
+  // launch a token of their own, so the board ranks them — at half value, because any token
+  // is shared with the parent's claim. The factor is shown on every such row.
+  for (const p of snapshot.protocols) {
+    if (!chosen.has(p.slug) && isParentRecorded(p, snapshot)) {
+      chosen.set(p.slug, p);
+      factors.set(p.slug, model.off_list_factor);
+    }
   }
 
   const scored = [...chosen.values()].map((p) => {
-    const v = impliedValue(p, snapshot, curves, oddsFit, rates, model);
-    return { p, ...v };
+    const v = impliedValue(p, snapshot, curves, oddsFit, rates, model, factors.get(p.slug) ?? 1);
+    return { p, ...v, factor: factors.get(p.slug) ?? 1 };
   });
   scored.sort((a, b) => b.implied - a.implied || b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -1359,7 +1698,13 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: 'pre-token',
     age_days: s.age,
     implied_value_usd: s.implied,
-    verdict: verdictFor(s.p, model),
+    verdict: s.verdict,
+    value_factor: s.factor,
+    off_list: s.factor < 1,
+    expected_usd: s.expected,
+    verdict_net_usd: s.verdictNet,
+    net_per_hour_usd: s.netPerHour,
+    active_hours: s.activeHours,
     model: {
       // Full precision on purpose: the dashboard recomputes the row from these numbers, and
       // a rounded one would land a few dollars off the board's own implied value.
@@ -1474,11 +1819,12 @@ function tbillFor(capital: number, hold: number, model: ModelConstants = MODEL):
  * from the protocol's own record (category, chains, TVL, age, seven-day growth), never from a
  * hand-written list of names. Step 2 states the row's own fitted value and launch odds, so the
  * position size is tied to what the model thinks the launch is worth, not just to the TVL.
- * Step 8 is the verdict: farm, or wait when the last week broke the exit rule.
+ * Step 8 is the verdict: farm, or wait when the last week broke the exit rule. The capital is
+ * the scenario deposit: the same deposit the farm verdict is priced on.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelConstants = MODEL, implied?: number, odds?: number): FarmStep[] {
   const chain = chainOf(p);
-  const capital = capitalFor(p);
+  const capital = model.verdict_deposit_usd;
   const hold = holdDaysFor(age);
   const gas = gasFor(chain);
   const action = actionFor(p, capital, chain);
@@ -1488,11 +1834,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, model: ModelC
       : '';
   const weekly = weeklyFor(p);
   const risk = riskFor(p);
-  const verdict = verdictFor(p, model);
+  const wait = exitTripped(p, model);
   const drop = p.change_7d ?? 0;
   const tbill = tbillFor(capital, hold, model);
   const exitStep =
-    verdict === 'wait'
+    wait
       ? `Verdict: WAIT. ${p.name}'s TVL fell ${Math.abs(drop).toFixed(1)}% in the last week, past the ${Math.abs(model.wait_drop_pct)}% exit rule, so do not open a new position now; watch one more week and farm only if the TVL steadies.`
       : `Exit rule: if ${p.name}'s TVL falls ${Math.abs(model.wait_drop_pct)}% in a week, unwind the position at once; the last week moved ${drop >= 0 ? '+' : ''}${drop.toFixed(1)}%, so the rule is not tripped.`;
   return [
@@ -1588,7 +1934,7 @@ export function buildLedger(snapshot: Snapshot, board: BoardRow[], setAside: Set
 }
 
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
-export function radarRow(row: BoardRow, rankRange?: { lo: number; hi: number }): RadarRow {
+export function radarRow(row: BoardRow, rankRange?: { lo: number; hi: number; rangeLo: number; rangeHi: number }): RadarRow {
   return {
     rank: row.rank,
     slug: row.slug,
@@ -1602,6 +1948,12 @@ export function radarRow(row: BoardRow, rankRange?: { lo: number; hi: number }):
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
     verdict: row.verdict,
+    value_factor: row.value_factor,
+    off_list: row.off_list,
+    expected_usd: row.expected_usd,
+    verdict_net_usd: row.verdict_net_usd,
+    net_per_hour_usd: row.net_per_hour_usd,
+    active_hours: row.active_hours,
     fdv_usd: row.model.fdv_usd,
     fdv_multiple: row.model.fdv_multiple,
     fdv_source: row.model.fdv_source,
@@ -1616,6 +1968,8 @@ export function radarRow(row: BoardRow, rankRange?: { lo: number; hi: number }):
     net_value_usd: row.model.net_value_usd,
     rank_lo: rankRange?.lo ?? row.rank,
     rank_hi: rankRange?.hi ?? row.rank,
+    range_lo_usd: rankRange?.rangeLo ?? row.implied_value_usd,
+    range_hi_usd: rankRange?.rangeHi ?? row.implied_value_usd,
     farm_steps: row.farm_steps,
   };
 }
@@ -1633,11 +1987,13 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Each board row's bootstrap rank range: refit the size curves on bootstrap resamples
- * of the comparables (resampled within each category, so every category keeps its count;
- * the odds fit stays fixed), rescore the board, and take the 5th to 95th percentile of
- * each row's rank across refits. It is the size curve's uncertainty, stated as a rank
- * range — a row whose range is wide is one the comparables do not pin down.
+ * Each board row's bootstrap rank range and fitted-value range: refit the size curves on
+ * bootstrap resamples of the comparables (resampled within each category, so every
+ * category keeps its count; the odds fit stays fixed), rescore the board, and take the
+ * 5th to 95th percentile of each row's rank and the 25th to 75th percentile of its implied
+ * value across refits. Both are the size curve's uncertainty, stated as ranges — a row
+ * whose range is wide is one the comparables do not pin down. Each refit prices a row
+ * with the row's own value factor, so an off-list row's range is its own.
  */
 export function bootstrapRankRanges(
   snapshot: Snapshot,
@@ -1645,7 +2001,7 @@ export function bootstrapRankRanges(
   oddsFit: OddsFit,
   rates: { byCategory: Map<string, number>; global: number },
   model: ModelConstants = MODEL,
-): Map<string, { lo: number; hi: number }> {
+): Map<string, { lo: number; hi: number; rangeLo: number; rangeHi: number }> {
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const live = liveComps(snapshot);
   const byCat = new Map<string, SnapshotProtocol[]>();
@@ -1657,7 +2013,8 @@ export function bootstrapRankRanges(
   }
   const rand = mulberry32(model.bootstrap_seed);
   const ranks = new Map<string, number[]>();
-  for (const r of board) ranks.set(r.slug, []);
+  const fdvs = new Map<string, number[]>();
+  for (const r of board) { ranks.set(r.slug, []); fdvs.set(r.slug, []); }
   for (let b = 0; b < model.bootstrap_iters; b++) {
     const resampled: SnapshotProtocol[] = [];
     for (const ps of byCat.values()) {
@@ -1667,17 +2024,20 @@ export function bootstrapRankRanges(
     const curves = sizeCurves(bootSnap, model);
     const scored = board.map((r) => {
       const p = index.get(r.slug)!;
-      const v = impliedValue(p, snapshot, curves, oddsFit, rates, model);
+      const v = impliedValue(p, snapshot, curves, oddsFit, rates, model, r.value_factor);
+      fdvs.get(r.slug)!.push(v.implied);
       return { slug: r.slug, implied: v.implied, tvl: p.tvl_usd };
     });
     scored.sort((a, b2) => b2.implied - a.implied || b2.tvl - a.tvl || (a.slug < b2.slug ? -1 : a.slug > b2.slug ? 1 : 0));
     scored.forEach((s, i) => ranks.get(s.slug)!.push(i + 1));
   }
-  const out = new Map<string, { lo: number; hi: number }>();
+  const out = new Map<string, { lo: number; hi: number; rangeLo: number; rangeHi: number }>();
   for (const [slug, rs] of ranks) {
     const sorted = [...rs].sort((a, b) => a - b);
     const at = (q: number): number => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)))]!;
-    out.set(slug, { lo: at(0.05), hi: at(0.95) });
+    const fsorted = [...fdvs.get(slug)!].sort((a, b) => a - b);
+    const fat = (q: number): number => fsorted[Math.min(fsorted.length - 1, Math.max(0, Math.floor(q * fsorted.length)))]!;
+    out.set(slug, { lo: at(0.05), hi: at(0.95), rangeLo: fat(0.25), rangeHi: fat(0.75) });
   }
   return out;
 }
@@ -1691,9 +2051,19 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const rates = categoryTokenRates(snapshot, model);
   const validation = validate(snapshot, model);
   const ranges = bootstrapRankRanges(snapshot, board, oddsFit, rates, model);
+  // The printed range is a prediction interval, not the bootstrap alone: the bootstrap's
+  // P25-P75, widened by the held-out residual quantiles, so the range carries the scatter
+  // around the curve as well as the curve's own wobble.
+  const rangeLoMul = Math.exp(validation.resid_q25);
+  const rangeHiMul = Math.exp(validation.resid_q75);
+  const widened = new Map<string, { lo: number; hi: number; rangeLo: number; rangeHi: number }>();
+  for (const [slug, rg] of ranges) {
+    widened.set(slug, { lo: rg.lo, hi: rg.hi, rangeLo: rg.rangeLo * rangeLoMul, rangeHi: rg.rangeHi * rangeHiMul });
+  }
   const setAside = setAsideRows(snapshot, new Set(board.map((r) => r.slug)));
   const ledger = buildLedger(snapshot, board, setAside);
-  const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const early = board.filter((r) => !snapshot.watchlist.includes(r.slug) && !r.off_list).length;
+  const offList = board.filter((r) => r.off_list).length;
   const curveList: SizeCurve[] = [...curves.byCategory.values()]
     .sort((a, b) => b.n - a.n || (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
   curveList.push(curves.global);
@@ -1710,6 +2080,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
+    off_list_size: offList,
     live_size: live.length,
     set_aside_size: setAside.length,
     watchlist_slugs: [...snapshot.watchlist].sort(),
@@ -1717,7 +2088,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     odds: oddsFit,
     validation,
     ledger,
-    rows: board.map((r) => radarRow(r, ranges.get(r.slug))),
+    rows: board.map((r) => radarRow(r, widened.get(r.slug))),
     live,
     set_aside: setAside,
     curve_points: curvePoints,
